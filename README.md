@@ -13,11 +13,14 @@ indexed GRCh38 VCF using the `idat2gtc` and `gtc2vcf` bcftools plugins.
 - One command per project: quiet final status by default, `--verbose` for live
   logs, `-d` for detached runs with `docker logs` monitoring.
 - Persistent **per-project logs** in `logs/idat2vcf/` combining severity-based
-  events with the complete raw bcftools diagnostics (bundled logshuru v2.1.0).
+  events with the complete raw bcftools diagnostics (bundled logshuru v2.2.0).
 - Resources verified against checksums at image build time; bcftools 1.20 with
-  pinned gtc2vcf 1.20-20240927 plugins.
-- Run isolation with per-project locks, output protection, staged publication,
-  and prompt Ctrl+C/`docker stop` handling.
+  pinned gtc2vcf 1.20-20240927 plugins. Overridden resource directories are
+  checksum-verified at run time.
+- Run isolation with per-project locks, output protection, staged publication
+  with an interrupted-publication marker (`--recover`), sample-integrity guards
+  (GTC and VCF sample counts must match the IDAT pairs), a machine-readable
+  QC report, and prompt Ctrl+C/`docker stop` handling.
 - Rootless-Docker friendly: outputs land on the host as the calling user.
 
 ## Requirements
@@ -87,8 +90,11 @@ SUCCESS: PROJECT_001 completed. Log: /home/you/project_001/logs/idat2vcf/PROJECT
 
 Failures print `FAILED`, the project code, exit status, and the log path, and
 return a nonzero exit code. Add `--verbose` after the image name to stream the
-run live; use `-d` for detached execution with `docker logs -f` monitoring
-(see [docs/usage.md](docs/usage.md)).
+run live; use `-d` for detached execution with `docker logs -f` monitoring.
+`--dry-run` validates a project without converting; `--force` replaces an
+existing output set (moved aside, never deleted); `--recover` resumes from an
+interrupted publication; `--threads N` parallelizes normalization (also see
+[docs/usage.md](docs/usage.md)).
 
 ### Try it with public sample data
 
@@ -104,9 +110,12 @@ scripts/fetch_sample_data.sh ~/idat2vcf-sample && cd ~/idat2vcf-sample
 
 ### Input requirements
 
-Each sample requires uncompressed `*_Grn.idat` and `*_Red.idat` files. Use a new
+Each sample requires uncompressed `*_Grn.idat` and `*_Red.idat` files
+(symlinked files are followed). Use a new
 project code (letter/digit start; letters, digits, dot, underscore, hyphen) per
-output set; existing outputs are never replaced.
+output set; existing outputs are never replaced, or pass `--force` to move the
+old set aside and convert again. An optional `idat_checksums.sha256` manifest
+in `idat_files/` is verified before conversion.
 
 ### Outputs
 
@@ -117,6 +126,7 @@ All paths are relative to the project directory.
 | `PROJECT_CODE.vcf.gz` | Sorted, normalized, compressed VCF |
 | `PROJECT_CODE.vcf.gz.csi` | CSI index |
 | `PROJECT_CODE.extra.tsv` | Per-sample GTC metadata |
+| `PROJECT_CODE.qc.json` | Machine-readable run/QC summary |
 | `logs/idat2vcf/PROJECT_CODE_*.log` | Complete run log |
 
 ## Documentation

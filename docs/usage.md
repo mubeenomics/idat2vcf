@@ -129,7 +129,31 @@ Project codes must start with a letter/digit and contain only letters, digits,
 dot, underscore, or hyphen. If the directory name is unsuitable, set an explicit
 value such as `project_code=PROJECT_001` instead of deriving it from the
 directory. Use a new project code for each output set; existing outputs are
-never replaced (see [outputs](#outputs)).
+never replaced (see [outputs](#outputs)); pass `--force` to move a complete
+existing set aside and replace it.
+
+## Additional run options
+
+- `--dry-run`: validate arguments, mounts, resources, plugins, the project
+  lock, input pairing, and any existing outputs, then exit successfully
+  without converting. Existing outputs are reported as a console `NOTE`
+  (with the `--force`/`--recover` action a real run would need) instead of
+  failing the dry run.
+- `--force`: move an existing **complete** output set into a retained
+  `.PROJECT_CODE.idat2vcf.replaced.*` directory and convert again. The
+  replaced files are never deleted.
+- `--recover`: move a **partial** output set (left by an interrupted
+  publication) aside the same way, then convert. Without it, a partial set
+  fails the run with an actionable message.
+- `--threads N` / `IDAT2VCF_THREADS=N`: parallelize the bcftools stages that
+  support it (currently normalization/compression). The default `0` keeps
+  every stage single-threaded; `+gtc2vcf` and `sort` have no thread option.
+- `--version`: print the pipeline version and exit.
+- `SORT_TMPDIR=<dir>`: write `bcftools sort` scratch files to a local
+  directory instead of the project mount, avoiding slow NAS writes during
+  sorting. The directory must already exist and be writable.
+- Optional `idat_files/idat_checksums.sha256`: when present, every IDAT file
+  is checksum-verified before conversion starts.
 
 ## Stopping a run
 
@@ -177,9 +201,12 @@ single-project layout.
 ## Output permissions
 
 Because outputs hold human genotype data, the pipeline applies a default
-`umask` of `027`: the VCF, its index, `.extra.tsv`, and the run log are
-readable only by the owning user and the file's group (`0640`), not by other
-users. Under **rootful Docker** the files' group is the run's **primary** group
+`umask` of `027`: the VCF, its index, `.extra.tsv`, the QC report, and the run
+log are readable only by the owning user and the file's group (`0640`), not by
+other users. A umask that leaves the outputs world-readable (such as
+`IDAT2VCF_UMASK=000` or `022`) still runs, but emits a console `NOTE` and a
+`WARNING` in the log recommending a group-only umask. Under **rootful Docker**
+the files' group is the run's **primary** group
 only; `--group-add` adds a supplementary group, which new files do not use. To
 share results with a host group, run with
 `--user "$(id -u):<shared-gid>"`, make the project directory setgid with a
@@ -192,6 +219,8 @@ anything else fails the run before any files are created.
 - `$PWD/PROJECT_CODE.vcf.gz`
 - `$PWD/PROJECT_CODE.vcf.gz.csi`
 - `$PWD/PROJECT_CODE.extra.tsv`: per-sample GTC metadata
+- `$PWD/PROJECT_CODE.qc.json`: machine-readable run summary (sample counts,
+  indexed vs expected record counts, bcftools version, completion time)
 - `$PWD/logs/idat2vcf/PROJECT_CODE_<UTC timestamp>_<unique suffix>.log`
 
 Renaming IDATs with sample aliases changes the filename-derived VCF sample IDs,
@@ -207,9 +236,14 @@ a unique working directory under `/data`, and only the GTCs from that run.
 Successful runs remove their working directory. Failed runs preserve it and log
 its location. Existing `/data/gtc_files` directories are not used.
 
-Outputs are staged and validated before publication. Publishing the three files
-is not a single filesystem transaction; if interrupted during publication,
-inspect and move aside any partial final output set before rerunning.
+Outputs are staged and validated before publication. Publication is guarded
+by a `.PROJECT_CODE.idat2vcf.publishing` marker: if a run is interrupted
+between the staged renames, the next run detects the partial set, explains
+exactly which files remain, and offers `--recover` to move the partial set
+aside before converting again. A stale marker with a complete output set is
+removed with a logged warning. Replaced files moved aside by `--force` or
+`--recover` are kept in `.PROJECT_CODE.idat2vcf.replaced.*` directories and
+are never deleted automatically.
 
 ## Conversion behavior
 
@@ -228,11 +262,18 @@ use.
 
 The pipeline preflights the input pairing: every top-level `*_Grn.idat` must
 have a same-directory `*_Red.idat` match, and the counts must agree, so mistakes
-fail before genotyping starts. The search is top-level only because the upstream
+fail before genotyping starts. Symlinked IDAT files are followed and count like
+the files they reference; broken symlinks are warned about and ignored. The
+search is top-level only because the upstream
 plugin does not recurse into subdirectories. Files not following the `_Grn/_Red`
-naming are warned about (in the log and as a console `NOTE`) and ignored. After
+naming are warned about (in the log and as a console `NOTE`) and ignored. Two
+sample-integrity guards run during conversion: the generated GTC count must
+equal the IDAT pair count, and the VCF header must carry one sample per pair
+(`bcftools query -l`), so a partially successful batch cannot silently publish
+a VCF with missing samples. After
 conversion, the indexed record count is compared with the validated count for
 the pinned bundle (653,817); a deviation logs a `WARNING` and a console `NOTE`,
 and with `EXPECTED_VCF_RECORDS_STRICT` set it fails the run before publication
 with the dedicated exit status **65** (`EX_DATAERR`), distinguishable from a
-crash.
+crash. The count reported by `bcftools index -n` is validated as a canonical
+decimal integer before the comparison.

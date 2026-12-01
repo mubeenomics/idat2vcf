@@ -1,9 +1,39 @@
 # Validation status
 
 Validated locally on 2026-11-09 with public sample data that anyone can
-download and rerun.
+download and rerun; source-tree changes are tracked below.
 
 [Contributing](CONTRIBUTING.md) · [Quick start](README.md)
+
+## Pending revalidation (2026-12-01)
+
+The source tree changed after the 2026-11-09 image validation and the image
+has **not** been rebuilt yet (the licensed resource archive was not available
+at the editing location):
+
+- Pipeline **1.1.0**: sample-integrity guards (GTC count and VCF sample count
+  must match the IDAT pairs), validated `bcftools index -n` output, second-
+  signal-safe cleanup, single failure reporting, symlink-aware preflight,
+  runtime verification of overridden resource directories, plugin load probe
+  fallback, publication marker with `--recover`/`--force`, `--dry-run`,
+  `--version`, `--threads`/`IDAT2VCF_THREADS`, `SORT_TMPDIR`,
+  `PROJECT_CODE.qc.json`, optional `idat_checksums.sha256` preflight, a
+  world-readable umask warning, and duplicate-slash collapse for the
+  displayed `HOST_LOG_DIR`.
+- Bundled logger is now logshuru **v2.2.0** (was v2.0.0 in the validated
+  image): transactional initialization, anchored relative `TZDIR`, uniform
+  error diagnostics, locale-safe level matching, printf-rendered help, stream
+  write diagnostics, CLI option flags, `LOGSHURU_SPLIT_LEVEL`,
+  `LOGSHURU_SANITIZE`, `LOGSHURU_FILE_LOCK`, and `--doctor`; checksums
+  re-verified against the v2.2.0 release.
+- The unit suite grew from 34 to 52 tests; all pass. ShellCheck and the
+  real-bcftools smoke test (now also covering `query -l` and norm
+  `--threads`) pass locally.
+
+Once the resource archive is available, rebuild with
+`docker build -f idat2vcf.Dockerfile -t idat2vcf:1.1.0 .` and rerun the
+public-sample conversion to move this section into the validated record
+below.
 
 ## Validated image
 
@@ -35,22 +65,29 @@ guaranteed to be bit-identical (see [docs/resources.md](docs/resources.md)).
 - Bash syntax checks and ShellCheck for the pipeline, the sample-data fetch
   script, the test fixture, the smoke-test script, and the bundled first-party
   logger (sourced-library analysis enabled).
-- **34** standard-library unit tests: conversion-stage failures, failed-run
+- **52** standard-library unit tests: conversion-stage failures, failed-run
   intermediate preservation, cleanup, project locks, output protection,
-  output-permission umask handling, quiet/verbose console modes, logger routing
-  and failure semantics, prompt termination, Grn/Red pairing preflight
+  output-permission umask handling (including the world-readable warning),
+  quiet/verbose console modes, logger routing
+  and failure semantics, prompt termination (including a second signal during
+  cleanup), Grn/Red pairing preflight
   (including a nested-directory layout, which the upstream plugin does not
-  support), record-count deviation warnings/strict mode/invalid override
-  handling, run log readability, and argument/help validation.
+  support), symlinked and broken-symlink inputs, GTC/sample/index-output
+  guards, record-count deviation warnings/strict mode/invalid override
+  handling, partial-set detection with `--recover`, `--force`, `--dry-run`,
+  `--version`, `--threads`/`SORT_TMPDIR`, the QC report, input and resource
+  checksum verification, plugin-listing fallback, run log readability, and
+  argument/help validation.
 - A real-bcftools smoke test (`tests/smoke_bcftools.sh`) exercises the actual
   `sort | norm -c x | --write-index` stage on a tiny reference and VCF. In CI it
   runs with the runner's distribution bcftools, not the pinned 1.20 build;
   locally it also passed inside the validated image.
 - The bundled logshuru release script and license match the recorded checksums.
   The validated image above was built with logshuru v2.0.0, verified locally and
-  at image build time. The bundle is now logshuru v2.1.0 (macOS support only; no
-  Linux behavior change), verified locally and in CI; the image has not been
-  rebuilt with it yet.
+  at image build time. The source tree has since moved to newer logshuru
+  releases (v2.1.0, then v2.2.0), each verified locally and in CI; see
+  [pending revalidation](#pending-revalidation-2026-12-01) for the image
+  rebuild status.
 - [CI](.github/workflows/ci.yml) runs all of these on every push and pull
   request, with a read-only `permissions` block and a SHA-pinned checkout.
 

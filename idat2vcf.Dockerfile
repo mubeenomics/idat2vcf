@@ -16,10 +16,10 @@ FROM condaforge/miniforge3:26.9.4-0@sha256:86c607f0545c08e50d5dfd9d1ea144fb94895
 # Add metadata labels.
 LABEL author="Mohammed Mubeen Shaikh" \
       description="Convert Infinium GSA v3.0 IDAT files to indexed GRCh38 VCF" \
-      version="1.0.3" \
+      version="1.1.0" \
       org.opencontainers.image.title="idat2vcf" \
       org.opencontainers.image.description="Convert Infinium GSA v3.0 IDAT files to an indexed GRCh38 VCF using the bcftools idat2gtc/gtc2vcf plugins" \
-      org.opencontainers.image.version="1.0.3" \
+      org.opencontainers.image.version="1.1.0" \
       org.opencontainers.image.source="https://github.com/mubeenomics/idat2vcf" \
       org.opencontainers.image.licenses="MIT" \
       org.opencontainers.image.authors="Mohammed Mubeen Shaikh"

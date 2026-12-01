@@ -27,12 +27,14 @@ created.
 | --- | --- | --- |
 | `EXPECTED_VCF_RECORDS` | `653817` | Validated record count for the pinned bundle; a deviation logs a `WARNING` and a console `NOTE`. Validated at startup as a non-negative integer **without leading zeros** (`09` and `010` are rejected) |
 | `EXPECTED_VCF_RECORDS_STRICT` | unset | Any nonempty value, including `0` or `false`, turns strict mode on: a count mismatch fails the run before publication with the dedicated status **65** (`EX_DATAERR`), distinguishable from a crash. There is no value that explicitly turns it off; leave it unset instead |
-| `IDAT2VCF_UMASK` | `027` | File-creation mode mask for outputs and the run log; see [output permissions](usage.md#output-permissions). Three or four octal digits, such as `027` or `0022`; anything else fails the run before any files are created |
+| `IDAT2VCF_UMASK` | `027` | File-creation mode mask for outputs and the run log; see [output permissions](usage.md#output-permissions). Three or four octal digits, such as `027` or `0022`; anything else fails the run before any files are created. A umask that leaves outputs world-readable also logs a `WARNING` and a console `NOTE` |
+| `IDAT2VCF_THREADS` | `0` | Threads for the bcftools stages that support it (normalization/compression); `0` keeps all stages single-threaded. Also settable per run with `--threads N` |
+| `SORT_TMPDIR` | unset | Existing writable directory for `bcftools sort` scratch files; keeps sorting I/O off the project mount |
 
 ## Logging
 
 The pipeline sources a pinned, checksum-verified copy of
-[logshuru v2.1.0](https://github.com/mubeenomics/logshuru/releases/tag/v2.1.0).
+[logshuru v2.2.0](https://github.com/mubeenomics/logshuru/releases/tag/v2.2.0).
 No runtime download is required. Pipeline events include a millisecond timestamp,
 severity, source file, function, and line number, for example:
 
