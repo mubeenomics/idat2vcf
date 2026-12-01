@@ -19,8 +19,9 @@ Provenance, exact versions, and bundle preparation for the embedded resources.
 | `idat2gtc.so` | 408120 | gtc2vcf 1.20-20240927, Linux x86_64 |
 
 SHA-256 checksums for each unpacked file are in [`resources.sha256`](../resources.sha256).
-They fingerprint the supplied bundle; except for the plugins, they have not been
-independently compared against new downloads from the providers.
+On 2026-12-01 all seven files were re-downloaded from their provider sources
+(NCBI, Illumina, and the Broad Institute) and matched the recorded checksums
+byte-for-byte, so the checksums now also certify fresh provider downloads.
 
 ## Reference
 
@@ -100,3 +101,9 @@ do not push it to a public registry.
 The base image and bcftools version are pinned, but the complete transitive conda
 dependency set is not locked. This setup preserves the verified resource/plugin
 pairing rather than guaranteeing bit-identical container rebuilds indefinitely.
+
+Networks that transparently intercept TLS to `conda.anaconda.org` (some corporate
+egress firewalls do) will fail the `mamba install` step with certificate errors.
+The validated 2026-12-01 build used the canonical channels on an unrestricted
+connection; public mirrors of the conda-forge/bioconda channels exist as a
+workaround when the canonical host is unreachable.
