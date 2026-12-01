@@ -10,7 +10,8 @@
 #         Infinium GSA v3.0 bead address, so the GSA v3.0 bundle converts it.
 # Result: PROJECT_DIR/idat_files/208358440099_R01C01_{Grn,Red}.idat
 #         PROJECT_DIR/logs/idat2vcf/
-# Requirements: bash, curl, gzip, sha256sum. Existing files are never replaced.
+# Requirements: bash, curl, gzip, sha256sum (shasum on macOS). Existing files
+#         are never replaced.
 # ==============================================================================
 
 set -Eeuo pipefail
@@ -38,9 +39,11 @@ case "${1:-}" in
 esac
 (( $# <= 1 )) || fail "Expected at most one argument: PROJECT_DIR"
 
-for tool in curl gzip sha256sum; do
+for tool in curl gzip; do
     command -v "$tool" >/dev/null 2>&1 || fail "Required tool not found: $tool"
 done
+command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 \
+    || fail 'Required tool not found: sha256sum (or shasum on macOS)'
 
 project_dir=${1:-idat2vcf-sample}
 idat_dir="$project_dir/idat_files"
@@ -55,20 +58,51 @@ done
 staging=$(mktemp -d "$project_dir/.fetch-sample.XXXXXX")
 trap 'rm -rf -- "$staging"' EXIT
 
-for channel in Grn Red; do
-    archive="${GEO_PREFIX}${SAMPLE_NAME}_${channel}.idat.gz"
+# Verify one downloaded archive against its pinned checksum, using GNU
+# sha256sum or the macOS shasum fallback.
+verify_archive() {
+    local channel=$1 archive=$2
+    if command -v sha256sum >/dev/null 2>&1; then
+        printf '%s  %s\n' "${GZ_SHA256[$channel]}" "$archive" |
+            sha256sum --check --strict --quiet
+    else
+        (cd -- "$(dirname -- "$archive")" &&
+            printf '%s  %s\n' "${GZ_SHA256[$channel]}" "${archive##*/}" |
+                shasum -a 256 --check)
+    fi
+}
+
+# Download and verify one channel. Connect/max-time bounds keep a stalled
+# server from hanging the fetch; retries cover transient connection drops.
+download_channel() {
+    local channel=$1
+    local archive="${GEO_PREFIX}${SAMPLE_NAME}_${channel}.idat.gz"
     printf 'Downloading %s\n' "$archive"
-    curl --fail --location --silent --show-error --retry 3 \
+    curl --fail --location --silent --show-error \
+        --connect-timeout 15 --max-time 600 --retry 3 --retry-delay 2 \
         --output "$staging/$archive" "$GEO_BASE_URL/$archive"
-    printf '%s  %s\n' "${GZ_SHA256[$channel]}" "$staging/$archive" | sha256sum --check --strict --quiet \
-        || fail "Checksum mismatch for $archive"
+    if ! verify_archive "$channel" "$staging/$archive"; then
+        printf 'ERROR: Checksum mismatch for %s\n' "$archive" >&2
+        exit 1
+    fi
     # gtc2vcf derives sample IDs from filenames and allows at most two underscores,
     # so the GEO accession prefix is dropped.
     gzip --decompress --stdout -- "$staging/$archive" > "$staging/${SAMPLE_NAME}_${channel}.idat"
+}
+
+# Fetch both channels concurrently; the whole run stops on either failure.
+pids=()
+for channel in Grn Red; do
+    download_channel "$channel" &
+    pids+=($!)
+done
+for pid in "${pids[@]}"; do
+    wait "$pid" || fail "Download, checksum, or decompression failed for an IDAT channel"
 done
 
 for channel in Grn Red; do
-    mv --no-clobber -- "$staging/${SAMPLE_NAME}_${channel}.idat" "$idat_dir/"
+    # -n is the portable no-clobber form of GNU mv's --no-clobber.
+    mv -n -- "$staging/${SAMPLE_NAME}_${channel}.idat" "$idat_dir/"
     [[ ! -e "$staging/${SAMPLE_NAME}_${channel}.idat" ]] \
         || fail "Refusing to replace existing file: $idat_dir/${SAMPLE_NAME}_${channel}.idat"
 done

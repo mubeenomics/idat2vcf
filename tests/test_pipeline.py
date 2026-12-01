@@ -47,6 +47,13 @@ class PipelineTests(unittest.TestCase):
             "MOCK_STAGE_SLEEP": "",
             "HOST_LOG_DIR": "",
             "EXPECTED_VCF_RECORDS": "1",
+            "IDAT2VCF_THREADS": "",
+            "SORT_TMPDIR": "",
+            "MOCK_GTC_COUNT": "",
+            "MOCK_SAMPLE_COUNT": "",
+            "MOCK_INDEX_OUTPUT": "",
+            "MOCK_PLUGIN_LISTING": "",
+            "MOCK_IGNORE_TERM": "",
             "LOG_LEVEL": "PROCESS",
             "LOGSHURU_OUTPUT": "stderr",
             "LOGSHURU_FORMAT": "text",
@@ -64,6 +71,10 @@ class PipelineTests(unittest.TestCase):
 
     def assert_unlocked(self):
         self.assertFalse((self.data / ".PROJECT.idat2vcf.lock").exists())
+
+    def latest_log_text(self):
+        latest = max(self.logs.glob("*.log"), key=lambda p: p.stat().st_mtime)
+        return latest.read_text()
 
     def test_success_and_repeated_run_protection(self):
         unrelated = self.data / "gtc_files"
@@ -170,7 +181,7 @@ class PipelineTests(unittest.TestCase):
     def test_host_log_dir_override_shows_system_path(self):
         for override in ("/host/system/logs/", "/host/system/my logs/"):
             with self.subTest(override=override):
-                for suffix in ("vcf.gz", "vcf.gz.csi", "extra.tsv"):
+                for suffix in ("vcf.gz", "vcf.gz.csi", "extra.tsv", "qc.json"):
                     path = self.data / f"PROJECT.{suffix}"
                     if path.exists():
                         path.unlink()
@@ -205,7 +216,7 @@ class PipelineTests(unittest.TestCase):
                 self.assertEqual(text.count("| SUCCESS"), 1)
                 self.assertEqual(len(result.stdout.splitlines()), 1)
                 self.assertTrue(result.stdout.startswith("SUCCESS: PROJECT completed."))
-                for suffix in ("vcf.gz", "vcf.gz.csi", "extra.tsv"):
+                for suffix in ("vcf.gz", "vcf.gz.csi", "extra.tsv", "qc.json"):
                     (self.data / f"PROJECT.{suffix}").unlink()
 
     def test_termination_prompts_cleanup_and_kills_pipeline(self):
@@ -542,6 +553,281 @@ class PipelineTests(unittest.TestCase):
                 self.assertIn("must be an octal mode", result.stderr)
                 # Rejected before any work: no log directory is created.
                 self.assertFalse(self.logs.exists())
+
+    def test_version_flag_prints_version_without_side_effects(self):
+        result = self.run_pipeline("--version")
+        self.assertEqual(result.returncode, 0)
+        self.assertEqual(result.stdout, "idat2vcf 1.1.0\n")
+        self.assertEqual(result.stderr, "")
+        self.assertEqual(list(self.data.glob("PROJECT.*")), [])
+        self.assertFalse(self.logs.exists())
+
+    def test_gtc_count_must_match_idat_pairs(self):
+        for channel in ("Grn", "Red"):
+            (self.inputs / f"second_{channel}.idat").write_text("test input\n")
+        self.env["MOCK_GTC_COUNT"] = "1"
+        result = self.run_pipeline("PROJECT")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        text = next(self.logs.glob("*.log")).read_text()
+        self.assertIn("Generated 1 GTC files but 2 IDAT pair(s) were provided", text)
+        self.assertFalse((self.data / "PROJECT.vcf.gz").exists())
+        self.assert_unlocked()
+
+    def test_index_count_output_is_validated(self):
+        for value in ("not-a-number", "007", "-1"):
+            with self.subTest(value=value):
+                for path in self.data.glob("PROJECT.*"):
+                    path.unlink()
+                self.env["MOCK_INDEX_OUTPUT"] = value
+                result = self.run_pipeline("PROJECT")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                text = self.latest_log_text()
+                self.assertIn("Unexpected record count output from 'bcftools index -n'", text)
+                self.assertFalse((self.data / "PROJECT.vcf.gz").exists())
+                self.assert_unlocked()
+
+    def test_vcf_sample_count_must_match_idat_pairs(self):
+        for channel in ("Grn", "Red"):
+            (self.inputs / f"second_{channel}.idat").write_text("test input\n")
+        self.env["MOCK_GTC_COUNT"] = "2"
+        self.env["MOCK_SAMPLE_COUNT"] = "1"
+        result = self.run_pipeline("PROJECT")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        text = next(self.logs.glob("*.log")).read_text()
+        self.assertIn("VCF contains 1 sample(s) but 2 IDAT pair(s) were provided", text)
+        self.assertFalse((self.data / "PROJECT.vcf.gz").exists())
+        self.assert_unlocked()
+
+    def test_second_signal_does_not_leak_lock(self):
+        self.env["MOCK_STAGE_SLEEP"] = "8"
+        self.env["MOCK_IGNORE_TERM"] = "1"
+        process = subprocess.Popen(
+            ["bash", str(ROOT / "idat2vcf.docker.sh"), "PROJECT"],
+            env=self.env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+        time.sleep(1.5)
+        process.terminate()
+        # A second SIGTERM lands while termination/cleanup is still running;
+        # it must be ignored instead of killing the shell mid-cleanup.
+        time.sleep(0.3)
+        process.terminate()
+        out, err = process.communicate(timeout=30)
+        self.assertEqual(process.returncode, 143, out + err)
+        self.assertTrue(err.startswith("FAILED: PROJECT (exit 143). Log: "), err)
+        self.assertEqual(err.count("FAILED: PROJECT"), 1)
+        text = next(self.logs.glob("*.log")).read_text()
+        self.assertEqual(text.count("Terminated"), 1)
+        self.assertIn("Intermediates retained:", text)
+        self.assert_unlocked()
+
+    def test_tool_failure_is_reported_once(self):
+        self.env["MOCK_FAIL"] = "+idat2gtc"
+        result = self.run_pipeline("PROJECT")
+        self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
+        text = next(self.logs.glob("*.log")).read_text()
+        # The inherited ERR trap used to log every failure twice: once inside
+        # the conversion subshell and once from wait in the parent.
+        self.assertEqual(text.count("Command failed at line"), 1)
+
+    def test_symlinked_idat_pairs_are_converted(self):
+        real = self.root / "idat_store"
+        real.mkdir()
+        for channel in ("Grn", "Red"):
+            (self.inputs / f"sample_{channel}.idat").rename(real / f"sample_{channel}.idat")
+            (self.inputs / f"sample_{channel}.idat").symlink_to(
+                real / f"sample_{channel}.idat"
+            )
+        result = self.run_pipeline("PROJECT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue((self.data / "PROJECT.vcf.gz").is_file())
+        self.assert_unlocked()
+
+    def test_broken_idat_symlinks_are_ignored_with_warning(self):
+        (self.inputs / "dangling_Grn.idat").symlink_to(self.root / "missing.idat")
+        result = self.run_pipeline("PROJECT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        text = next(self.logs.glob("*.log")).read_text()
+        self.assertIn("1 broken symlink(s)", text)
+        self.assertIn("Found 1 paired IDAT samples (2 files)", text)
+        self.assert_unlocked()
+
+    def test_partial_output_set_requires_recover(self):
+        (self.data / "PROJECT.vcf.gz").write_text("partial remains\n")
+        result = self.run_pipeline("PROJECT")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        text = self.latest_log_text()
+        self.assertIn("Partial output set (1 of 4 files)", text)
+        self.assertIn("--recover", text)
+        self.assert_unlocked()
+
+        result = self.run_pipeline("--recover", "PROJECT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        aside = list(self.data.glob(".PROJECT.idat2vcf.replaced.*"))
+        self.assertEqual(len(aside), 1)
+        self.assertTrue((aside[0] / "PROJECT.vcf.gz").is_file())
+        self.assertIn("Recovering from an interrupted publication", result.stderr)
+        self.assertTrue((self.data / "PROJECT.vcf.gz").is_file())
+        self.assert_unlocked()
+
+    def test_force_replaces_complete_output_set(self):
+        first = self.run_pipeline("PROJECT")
+        self.assertEqual(first.returncode, 0, first.stdout + first.stderr)
+        original = (self.data / "PROJECT.vcf.gz").read_bytes()
+        result = self.run_pipeline("--force", "PROJECT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        aside = list(self.data.glob(".PROJECT.idat2vcf.replaced.*"))
+        self.assertEqual(len(aside), 1)
+        self.assertEqual((aside[0] / "PROJECT.vcf.gz").read_bytes(), original)
+        self.assertEqual(len(list(aside[0].glob("PROJECT.*"))), 4)
+        self.assertIn("Replacing the existing output set (--force)", result.stderr)
+        self.assert_unlocked()
+
+    def test_dry_run_validates_without_converting(self):
+        result = self.run_pipeline("--dry-run", "PROJECT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(result.stdout.startswith("SUCCESS: PROJECT completed."))
+        text = next(self.logs.glob("*.log")).read_text()
+        self.assertIn("Dry run complete: 1 paired IDAT sample(s)", text)
+        self.assertEqual(list(self.data.glob("PROJECT.*")), [])
+        self.assert_unlocked()
+
+        # Existing outputs are reported as a finding, not a dry-run failure.
+        for suffix in ("vcf.gz", "vcf.gz.csi", "extra.tsv", "qc.json"):
+            (self.data / f"PROJECT.{suffix}").write_text("existing\n")
+        result = self.run_pipeline("--dry-run", "PROJECT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(
+            result.stderr.startswith(
+                "NOTE: Dry run: a complete output set for PROJECT already exists;"
+            ),
+            result.stderr,
+        )
+
+    def test_threads_and_sort_tmpdir_options(self):
+        scratch = self.root / "scratch"
+        scratch.mkdir()
+        self.env["SORT_TMPDIR"] = str(scratch)
+        result = self.run_pipeline("--threads", "2", "PROJECT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assert_unlocked()
+
+        self.env["SORT_TMPDIR"] = str(self.root / "missing-dir")
+        result = self.run_pipeline("PROJECT")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("SORT_TMPDIR must be an existing writable directory", result.stderr)
+
+        self.env["SORT_TMPDIR"] = ""
+        result = self.run_pipeline("--threads", "fast", "PROJECT")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("--threads requires a non-negative integer", result.stderr)
+
+    def test_qc_json_reports_run_summary(self):
+        result = self.run_pipeline("PROJECT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        qc = json.loads((self.data / "PROJECT.qc.json").read_text())
+        self.assertEqual(qc["project"], "PROJECT")
+        self.assertEqual(qc["status"], "success")
+        self.assertEqual(qc["bcftools_version"], "1.0-test")
+        self.assertEqual(qc["samples_expected"], 1)
+        self.assertEqual(qc["samples_in_vcf"], 1)
+        self.assertEqual(qc["gtc_files"], 1)
+        self.assertEqual(qc["indexed_records"], 1)
+        self.assertEqual(qc["expected_records"], 1)
+        self.assertIs(qc["record_count_matches"], True)
+        self.assertRegex(qc["completed"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+
+    def test_world_readable_umask_emits_warning(self):
+        self.env["IDAT2VCF_UMASK"] = "000"
+        result = self.run_pipeline("PROJECT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(
+            result.stderr.startswith("NOTE: IDAT2VCF_UMASK=000 leaves outputs world-readable"),
+            result.stderr,
+        )
+        self.assertEqual(
+            stat.S_IMODE((self.data / "PROJECT.vcf.gz").stat().st_mode), 0o666
+        )
+
+        for path in self.data.glob("PROJECT.*"):
+            path.unlink()
+        self.env["IDAT2VCF_UMASK"] = "077"
+        result = self.run_pipeline("PROJECT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertEqual(result.stderr, "")
+
+    def test_resource_override_with_manifest_is_verified(self):
+        import hashlib
+
+        resources = Path(self.env["IDAT2VCF_RESOURCES_DIR"])
+        lines = []
+        for path in sorted(resources.iterdir()):
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            lines.append(f"{digest}  {path.name}")
+        (resources / "resources.sha256").write_text("\n".join(lines) + "\n")
+
+        result = self.run_pipeline("PROJECT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        text = self.latest_log_text()
+        self.assertIn("Resource checksums verified against resources.sha256", text)
+
+        for path in self.data.glob("PROJECT.*"):
+            path.unlink()
+        (resources / "GSA-24v3-0_A2.bpm").write_text("tampered\n")
+        result = self.run_pipeline("PROJECT")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        text = self.latest_log_text()
+        self.assertIn("Resource checksum verification failed", text)
+        self.assert_unlocked()
+
+    def test_input_checksum_manifest_is_verified(self):
+        import hashlib
+
+        lines = []
+        for channel in ("Grn", "Red"):
+            path = self.inputs / f"sample_{channel}.idat"
+            digest = hashlib.sha256(path.read_bytes()).hexdigest()
+            lines.append(f"{digest}  sample_{channel}.idat")
+        (self.inputs / "idat_checksums.sha256").write_text("\n".join(lines) + "\n")
+
+        result = self.run_pipeline("PROJECT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        text = self.latest_log_text()
+        self.assertIn("IDAT checksums verified against idat_checksums.sha256", text)
+
+        for path in self.data.glob("PROJECT.*"):
+            path.unlink()
+        (self.inputs / "sample_Grn.idat").write_text("tampered input\n")
+        result = self.run_pipeline("PROJECT")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        text = self.latest_log_text()
+        self.assertIn("IDAT checksum verification failed", text)
+        self.assert_unlocked()
+
+    def test_plugin_listing_fallback_probe(self):
+        self.env["MOCK_PLUGIN_LISTING"] = "idat2gtc"
+        result = self.run_pipeline("PROJECT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        text = self.latest_log_text()
+        self.assertIn("Plugin gtc2vcf was not listed by 'bcftools plugin -l' but loads directly", text)
+
+        for path in self.data.glob("PROJECT.*"):
+            path.unlink()
+        self.env["MOCK_PLUGIN_LISTING"] = "nothing"
+        self.env["MOCK_FAIL"] = "+idat2gtc"
+        result = self.run_pipeline("PROJECT")
+        self.assertNotEqual(result.returncode, 0)
+        text = self.latest_log_text()
+        self.assertIn("bcftools plugin unavailable: idat2gtc", text)
+        self.assert_unlocked()
+
+    def test_host_log_dir_duplicate_slashes_are_collapsed(self):
+        self.env["HOST_LOG_DIR"] = "//host//system//logs//"
+        result = self.run_pipeline("PROJECT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertRegex(
+            result.stdout,
+            r"(?m)^SUCCESS: PROJECT completed\. Log: /host/system/logs/PROJECT_\S+\.log$",
+        )
 
 
 if __name__ == "__main__":

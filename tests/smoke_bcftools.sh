@@ -56,4 +56,25 @@ grep -E 'skipped:[[:space:]]*[0-9]+/0/0/0/[1-9]' "$work/norm.log" >/dev/null || 
     printf 'Expected the mismatching record to be reported as skipped\n' >&2
     exit 1
 }
-printf 'bcftools smoke test passed (2 records retained, 1 mismatch skipped)\n'
+
+# The pipeline's post-conversion sample guard uses 'query -l'; verify the
+# real CLI accepts it (an empty sample list exits zero with no output).
+sample_listing=$(bcftools query -l "$work/out.vcf.gz")
+[[ -z $sample_listing ]] || {
+    printf 'Expected an empty sample listing, got: %s\n' "$sample_listing" >&2
+    exit 1
+}
+
+# The optional --threads flag must be accepted by norm on the real bcftools
+# build and keep the same retained-record behavior.
+bcftools view -Ob "$work/input.vcf" |
+    bcftools sort -T "$work/sort.XXXXXX" -Ou |
+    bcftools norm --no-version -c x -f "$work/ref.fa" --threads 2 -Oz \
+        -o "$work/out.threads.vcf.gz" --write-index 2>/dev/null
+threaded_count=$(bcftools index -n "$work/out.threads.vcf.gz")
+(( threaded_count == 2 )) || {
+    printf 'Expected 2 surviving records with --threads, got %s\n' "$threaded_count" >&2
+    exit 1
+}
+
+printf 'bcftools smoke test passed (2 records retained, 1 mismatch skipped, sample listing and --threads verified)\n'

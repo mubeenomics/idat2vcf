@@ -1,10 +1,18 @@
 #!/usr/bin/env bash
 # Test double: validates orchestration only, never genomic correctness.
 set -euo pipefail
+if [[ $# -eq 0 ]]; then
+    printf 'test double: missing command\n' >&2
+    exit 2
+fi
 command=$1
 shift
 if [[ $command == plugin ]]; then
-    printf 'idat2gtc\ngtc2vcf\n'
+    if [[ -n ${MOCK_PLUGIN_LISTING:-} ]]; then
+        printf '%s\n' "$MOCK_PLUGIN_LISTING"
+    else
+        printf 'idat2gtc\ngtc2vcf\n'
+    fi
     exit 0
 fi
 if [[ $command == --version ]]; then
@@ -26,13 +34,24 @@ fi
 case "$command" in
     +idat2gtc)
         printf 'fake idat2gtc progress\n'
-        # Let interruption tests hold the stage open like a real conversion.
+        # Let interruption tests hold the stage open like a real conversion;
+        # optionally ignore TERM so terminate_tree's kill window is exercised.
         if [[ -n ${MOCK_STAGE_SLEEP:-} ]]; then
+            if [[ -n ${MOCK_IGNORE_TERM:-} ]]; then
+                trap '' TERM INT
+            fi
             sleep "$MOCK_STAGE_SLEEP"
         fi
         while [[ $# -gt 0 ]]; do
             if [[ $1 == --output ]]; then
-                printf 'fake gtc\n' > "$2/sample.gtc"
+                if [[ -n ${MOCK_GTC_COUNT:-} ]]; then
+                    # Emit an arbitrary number of GTCs to test sample guards.
+                    for (( mock_i = 1; mock_i <= MOCK_GTC_COUNT; mock_i++ )); do
+                        printf 'fake gtc\n' > "$2/sample${mock_i}.gtc"
+                    done
+                else
+                    printf 'fake gtc\n' > "$2/sample.gtc"
+                fi
                 break
             fi
             shift
@@ -61,6 +80,22 @@ case "$command" in
         done
         ;;
     view) : ;;
-    index) printf '1\n' ;;
+    query)
+        # Sample listing used by the post-conversion sample-count guard.
+        if [[ -n ${MOCK_SAMPLE_COUNT:-} ]]; then
+            for (( mock_i = 1; mock_i <= MOCK_SAMPLE_COUNT; mock_i++ )); do
+                printf 'sample%s\n' "$mock_i"
+            done
+        else
+            printf 'sample\n'
+        fi
+        ;;
+    index)
+        if [[ -n ${MOCK_INDEX_OUTPUT:-} ]]; then
+            printf '%s\n' "$MOCK_INDEX_OUTPUT"
+        else
+            printf '1\n'
+        fi
+        ;;
     *) exit 2 ;;
 esac
