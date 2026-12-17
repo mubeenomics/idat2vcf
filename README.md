@@ -13,7 +13,10 @@ indexed GRCh38 VCF using the `idat2gtc` and `gtc2vcf` bcftools plugins.
 - One command per project: quiet final status by default, `--verbose` for live
   logs, `-d` for detached runs with `docker logs` monitoring.
 - Persistent **per-project logs** in `logs/idat2vcf/` combining severity-based
-  events with the complete raw bcftools diagnostics (bundled logshuru v2.2.0).
+  events with the complete raw bcftools diagnostics (bundled logshuru v2.3.0).
+- `--dry-run` prints a check table of every finding in one pass — passing,
+  warning, and failing checks with a summary tally — instead of stopping at
+  the first problem.
 - Resources verified against checksums at image build time; bcftools 1.20 with
   pinned gtc2vcf 1.20-20240927 plugins. Overridden resource directories are
   checksum-verified at run time.

@@ -34,7 +34,7 @@ created.
 ## Logging
 
 The pipeline sources a pinned, checksum-verified copy of
-[logshuru v2.2.0](https://github.com/mubeenomics/logshuru/releases/tag/v2.2.0).
+[logshuru v2.3.0](https://github.com/mubeenomics/logshuru/releases/tag/v2.3.0).
 No runtime download is required. Pipeline events include a millisecond timestamp,
 severity, source file, function, and line number, for example:
 
@@ -74,6 +74,20 @@ tool messages or the final console status. `LOGSHURU_FILE` is intentionally
 disabled by the pipeline to avoid duplicate copies of events; `LOG_DIR` selects
 the run-log directory. JSON mode applies only to application events: the
 combined log still contains plain tool output and is **not** a JSON Lines file.
+
+### Dry-run check reporting
+
+`--dry-run` uses the bundled logshuru check-reporting layer: each check emits
+a compact `report` record (text tags `[ OK ]`/`[WARN]`/`[FAIL]`/`[SKIP]`, or
+`== section ==` headers), and the dry-run exit prints a `report_summary`
+tally that decides the status — any failed check (or a failed summary write)
+exits nonzero, warning-only findings pass. Each status maps onto a severity
+(`ok`→`SUCCESS`, `warn`→`WARNING`, `fail`→`ERROR`, `info`/`skip`/`section`→
+`INFO`), so stream routing and `LOGSHURU_FORMAT=json` apply unchanged.
+Counting precedes threshold filtering: a record suppressed by `LOG_LEVEL`
+still counts toward the tally. Real runs never emit check records; they keep
+the fail-fast severity-event stream, and conversion-stage guards inside the
+pipeline subshell are unchanged (shell-state tallies do not cross subshells).
 
 ### Failure semantics
 

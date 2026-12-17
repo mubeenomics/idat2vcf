@@ -7,7 +7,8 @@
 # Usage: ./idat2vcf.docker.sh [--verbose] <PROJECT_CODE>
 #        docker run [mount options] idat2vcf:local [--verbose] <PROJECT_CODE>
 # Requirements: bcftools + plugins, matching BPM/CSV/EGT files, FASTA + .fai index.
-#               Bundled first-party logshuru v2.2.0 supplies event logging.
+#               Bundled first-party logshuru v2.3.0 supplies event logging and
+#               the dry-run check report.
 #               The Docker build installs and verifies these resources once.
 # Inputs:  ${DATA_DIR:-/data}/idat_files (paired *_Grn.idat and *_Red.idat files).
 # Outputs: <PROJECT_CODE>.vcf.gz, .vcf.gz.csi, and .extra.tsv in DATA_DIR;
@@ -29,7 +30,7 @@ IDAT2VCF_VERSION='1.1.0'
 usage() {
     printf 'Usage: %s [options] <PROJECT_CODE>\n' "$0"
     printf '  --verbose       Stream pipeline events and tool output to the terminal.\n'
-    printf '  --dry-run       Validate inputs, resources, and plugins without converting.\n'
+    printf '  --dry-run       Validate without converting; report every finding and a summary tally.\n'
     printf '  --force         Move an existing complete output set aside and replace it.\n'
     printf '  --recover       Move a partial output set (interrupted publication) aside.\n'
     printf '  --threads N     Parallelize supported bcftools stages (default: single).\n'
@@ -321,6 +322,28 @@ source "$LOGGER_PATH" || exit 1
 LOGGER_READY=true
 trap 'log ERROR "Command failed at line $LINENO (exit $?)" || :' ERR
 
+# Dry-run check reporting on top of logshuru's report/report_summary layer:
+# passing checks and findings become compact check records with a running
+# tally, and the dry-run exit turns the failure tally into the run status.
+# Real runs emit none of these records, so their log output is unchanged.
+# Counting precedes threshold filtering: a record suppressed by LOG_LEVEL
+# still counts toward the summary.
+dry_report() {
+    [[ $DRY_RUN == true ]] || return 0
+    report "$@" || :
+}
+
+# Blocking findings fail fast in real runs; a dry run records the failure and
+# continues so one validation pass surfaces every finding instead of stopping
+# at the first one.
+dry_fail() {
+    if [[ $DRY_RUN == true ]]; then
+        report fail "$*" || :
+    else
+        fail "$*"
+    fi
+}
+
 # ==============================================================================
 # INTERRUPTION HANDLING
 # ==============================================================================
@@ -400,38 +423,82 @@ log INFO "Starting project: $PROJECT_CODE; log: $LOG_DISPLAY_PATH"
 if [[ $umask_world_readable == true ]]; then
     umask_note="IDAT2VCF_UMASK=$IDAT2VCF_UMASK_VALUE leaves outputs world-readable; prefer a group-only umask for genotype data"
     log WARNING "$umask_note" || :
+    dry_report warn "$umask_note"
     printf 'NOTE: %s. See: %s\n' "$umask_note" "$LOG_DISPLAY_PATH" >&"$CONSOLE_ERR" || :
 fi
 log PROCESS 'Validating required files, directories, and plugins'
-command -v bcftools >/dev/null || fail 'bcftools is not on PATH'
-[[ -d $DATA_DIR && -w $DATA_DIR ]] || fail "Data directory missing or unwritable: $DATA_DIR"
-[[ -d $IDAT_INPUT_DIR && -r $IDAT_INPUT_DIR ]] || fail "IDAT directory missing or unreadable: $IDAT_INPUT_DIR"
+dry_report section 'Requirements'
+# Gate flags keep a dry run away from probes whose prerequisite just failed:
+# the probes are skipped and reported instead of failing again under strict
+# mode. Real runs exit at the first blocking finding, so both flags are always
+# true once their checks pass.
+bcftools_available=true
+idat_dir_readable=true
+if command -v bcftools >/dev/null; then
+    dry_report ok 'bcftools is on PATH'
+else
+    dry_fail 'bcftools is not on PATH'
+    bcftools_available=false
+fi
+if [[ -d $DATA_DIR && -w $DATA_DIR ]]; then
+    dry_report ok "data directory present and writable: $DATA_DIR"
+else
+    dry_fail "Data directory missing or unwritable: $DATA_DIR"
+fi
+if [[ -d $IDAT_INPUT_DIR && -r $IDAT_INPUT_DIR ]]; then
+    dry_report ok "IDAT directory present and readable: $IDAT_INPUT_DIR"
+else
+    dry_fail "IDAT directory missing or unreadable: $IDAT_INPUT_DIR"
+    idat_dir_readable=false
+fi
+dry_report section 'Resources'
+# Per-file records let a dry run list several missing resources at once; a
+# real run exits at the first bad file with the same message validate_file
+# uses for the staged outputs below.
 for file in "$BPM_MANIFEST_FILE" "$CSV_MANIFEST_FILE" "$EGT_CLUSTER_FILE" \
     "$REFERENCE_GENOME" "${REFERENCE_GENOME}.fai"; do
-    validate_file "$file"
+    if [[ -f $file && -r $file && -s $file ]]; then
+        dry_report ok "resource file present and readable: ${file##*/}"
+    else
+        dry_fail "Required file missing, empty, or unreadable: $file"
+    fi
 done
 # Build-time verification covers the default bundle. An overridden resources
 # directory is verified against its own checksum manifest when one exists, so
 # a mismatched reference/manifest pairing fails before any conversion work.
 if [[ $IDAT2VCF_RESOURCES_DIR != /idat2vcf_resources && -f ${IDAT2VCF_RESOURCES_DIR}/resources.sha256 ]]; then
     log PROCESS "Verifying resource checksums in $IDAT2VCF_RESOURCES_DIR"
-    if ! (cd -- "$IDAT2VCF_RESOURCES_DIR" && sha256sum --check --strict --quiet resources.sha256); then
-        fail "Resource checksum verification failed in $IDAT2VCF_RESOURCES_DIR; see its resources.sha256"
+    if (cd -- "$IDAT2VCF_RESOURCES_DIR" && sha256sum --check --strict --quiet resources.sha256); then
+        dry_report ok 'resource checksums verified against resources.sha256'
+        log INFO "Resource checksums verified against resources.sha256"
+    else
+        dry_fail "Resource checksum verification failed in $IDAT2VCF_RESOURCES_DIR; see its resources.sha256"
     fi
-    log INFO "Resource checksums verified against resources.sha256"
 fi
 # Verify both plugins load before starting genotype conversion. The listing
 # format varies across bcftools builds, so a missed line falls back to a
 # direct load probe before declaring a plugin unavailable.
-plugins=$(bcftools plugin -l)
-for plugin in idat2gtc gtc2vcf; do
-    [[ $'\n'"$plugins"$'\n' == *$'\n'"$plugin"$'\n'* ]] && continue
-    bcftools +"$plugin" -h >/dev/null 2>&1 || fail "bcftools plugin unavailable: $plugin"
-    log WARNING "Plugin $plugin was not listed by 'bcftools plugin -l' but loads directly" || :
-done
-# Capture version information without printing the full copyright banner.
-bcftools_version=$(bcftools --version-only)
-log INFO "Using bcftools ${bcftools_version}"
+dry_report section 'Plugins'
+if [[ $bcftools_available == true ]]; then
+    plugins=$(bcftools plugin -l)
+    for plugin in idat2gtc gtc2vcf; do
+        if [[ $'\n'"$plugins"$'\n' == *$'\n'"$plugin"$'\n'* ]]; then
+            dry_report ok "plugin available: $plugin"
+            continue
+        fi
+        if bcftools +"$plugin" -h >/dev/null 2>&1; then
+            dry_report warn "plugin $plugin was not listed by 'bcftools plugin -l' but loads directly"
+            log WARNING "Plugin $plugin was not listed by 'bcftools plugin -l' but loads directly" || :
+        else
+            dry_fail "bcftools plugin unavailable: $plugin"
+        fi
+    done
+    # Capture version information without printing the full copyright banner.
+    bcftools_version=$(bcftools --version-only)
+    log INFO "Using bcftools ${bcftools_version}"
+else
+    dry_report skip 'plugin availability not probed: bcftools is not on PATH'
+fi
 
 # ==============================================================================
 # OUTPUT PROTECTION AND INPUT CHECKS
@@ -439,8 +506,15 @@ log INFO "Using bcftools ${bcftools_version}"
 
 # mkdir provides an atomic lock for cooperating runs sharing this output directory.
 lock_path="${DATA_DIR}/.${PROJECT_CODE}.idat2vcf.lock"
-mkdir -- "$lock_path" || fail "Project lock exists or cannot be created: $lock_path"
-LOCK_DIR=$lock_path
+dry_report section 'Outputs'
+if mkdir -- "$lock_path"; then
+    LOCK_DIR=$lock_path
+    dry_report ok "project lock acquired: $lock_path"
+else
+    # LOCK_DIR stays unset on failure so cleanup never releases a lock this
+    # run does not own; a real run has already exited through fail.
+    dry_fail "Project lock exists or cannot be created: $lock_path"
+fi
 # Define the final output set and a publication marker: a run interrupted
 # between the staged renames leaves a detectable partial set instead of one
 # that silently blocks or mixes on the next run.
@@ -459,6 +533,7 @@ if [[ $DRY_RUN == true && $existing_count -gt 0 ]]; then
         dry_note="a partial output set ($existing_count of 4 files) from an interrupted publication; a real run would fail without --recover"
     fi
     log WARNING "Dry run: $dry_note" || :
+    dry_report warn "$dry_note"
     printf 'NOTE: Dry run: %s. See: %s\n' "$dry_note" "$LOG_DISPLAY_PATH" >&"$CONSOLE_ERR" || :
 elif [[ $existing_count -gt 0 && $existing_count -lt 4 ]]; then
     if [[ $RECOVER == true ]]; then
@@ -475,41 +550,69 @@ elif [[ $existing_count -eq 4 ]]; then
         done
     fi
 fi
+[[ $existing_count -eq 0 ]] && dry_report ok "no existing outputs conflict with ${PROJECT_CODE}.*"
 if [[ -e $PUBLISH_MARKER || -L $PUBLISH_MARKER ]]; then
     if [[ $DRY_RUN == true ]]; then
         marker_note="a stale publication marker from an interrupted earlier run is present; a real run would remove it"
         log WARNING "Dry run: $marker_note: $PUBLISH_MARKER" || :
+        dry_report warn "$marker_note"
         printf 'NOTE: Dry run: %s. See: %s\n' "$marker_note" "$LOG_DISPLAY_PATH" >&"$CONSOLE_ERR" || :
     else
         log WARNING "Removing a stale publication marker from an interrupted earlier run: $PUBLISH_MARKER" || :
         rm -f -- "$PUBLISH_MARKER" || fail "Cannot remove stale publication marker: $PUBLISH_MARKER"
     fi
 fi
+[[ ! -e $PUBLISH_MARKER && ! -L $PUBLISH_MARKER ]] && dry_report ok 'no stale publication marker'
 
 # Preflight: fail fast unless every top-level *_Grn.idat has a same-directory
 # matching *_Red.idat and the counts agree, so mistakes surface before
 # genotyping starts. The search is top-level only because the upstream plugin
 # does not recurse into subdirectories. -xtype f follows symlinks to regular
 # files, so symlinked IDAT pairs count like the files they reference.
-grn_count=$(find "$IDAT_INPUT_DIR" -maxdepth 1 -xtype f -name '*_Grn.idat' -printf '. ' | wc -w)
-red_count=$(find "$IDAT_INPUT_DIR" -maxdepth 1 -xtype f -name '*_Red.idat' -printf '. ' | wc -w)
-(( grn_count > 0 )) || fail "No *_Grn.idat files found in $IDAT_INPUT_DIR"
-(( grn_count == red_count )) || \
-    fail "Unpaired IDAT files: $grn_count _Grn vs $red_count _Red in $IDAT_INPUT_DIR"
-while IFS= read -r grn_file; do
-    red_file=${grn_file%_Grn.idat}_Red.idat
-    [[ -f $red_file ]] || fail "Missing matching Red IDAT for: $grn_file"
-done < <(find "$IDAT_INPUT_DIR" -maxdepth 1 -xtype f -name '*_Grn.idat')
-idat_count=$(find "$IDAT_INPUT_DIR" -maxdepth 1 -xtype f -name '*.idat' -printf '. ' | wc -w)
+# A dry run whose input directory is missing or unreadable records that
+# finding once and skips the find-based probes instead of failing them all;
+# a real run never reaches this code with an unreadable directory.
+dry_report section 'Inputs'
+grn_count=0
+red_count=0
+idat_count=0
+pairing_failures=0
+if [[ $idat_dir_readable == true ]]; then
+    grn_count=$(find "$IDAT_INPUT_DIR" -maxdepth 1 -xtype f -name '*_Grn.idat' -printf '. ' | wc -w)
+    red_count=$(find "$IDAT_INPUT_DIR" -maxdepth 1 -xtype f -name '*_Red.idat' -printf '. ' | wc -w)
+    (( grn_count > 0 )) || dry_fail "No *_Grn.idat files found in $IDAT_INPUT_DIR"
+    (( grn_count == red_count )) || \
+        dry_fail "Unpaired IDAT files: $grn_count _Grn vs $red_count _Red in $IDAT_INPUT_DIR"
+    while IFS= read -r grn_file; do
+        red_file=${grn_file%_Grn.idat}_Red.idat
+        if [[ -f $red_file ]]; then
+            :
+        else
+            dry_fail "Missing matching Red IDAT for: $grn_file"
+            pairing_failures=$((pairing_failures + 1))
+        fi
+    done < <(find "$IDAT_INPUT_DIR" -maxdepth 1 -xtype f -name '*_Grn.idat')
+    if (( grn_count > 0 && grn_count == red_count && pairing_failures == 0 )); then
+        dry_report ok "every _Grn.idat has a matching _Red.idat: $grn_count pair(s)"
+    fi
+    idat_count=$(find "$IDAT_INPUT_DIR" -maxdepth 1 -xtype f -name '*.idat' -printf '. ' | wc -w)
+else
+    dry_report skip 'IDAT pairing not probed: IDAT directory is missing or unreadable'
+fi
 if (( idat_count != grn_count + red_count )); then
     naming_note="$((idat_count - grn_count - red_count)) .idat file(s) do not follow the _Grn/_Red naming and are ignored"
     log WARNING "$naming_note" || :
+    dry_report warn "$naming_note"
     printf 'NOTE: %s. See: %s\n' "$naming_note" "$LOG_DISPLAY_PATH" >&"$CONSOLE_ERR" || :
 fi
-broken_link_count=$(find "$IDAT_INPUT_DIR" -maxdepth 1 -xtype l -printf '. ' | wc -w)
+broken_link_count=0
+if [[ $idat_dir_readable == true ]]; then
+    broken_link_count=$(find "$IDAT_INPUT_DIR" -maxdepth 1 -xtype l -printf '. ' | wc -w)
+fi
 if (( broken_link_count > 0 )); then
     broken_note="$broken_link_count broken symlink(s) in $IDAT_INPUT_DIR are ignored"
     log WARNING "$broken_note" || :
+    dry_report warn "$broken_note"
     printf 'NOTE: %s. See: %s\n' "$broken_note" "$LOG_DISPLAY_PATH" >&"$CONSOLE_ERR" || :
 fi
 # Optional integrity gate: a project-supplied checksum manifest is verified
@@ -517,18 +620,26 @@ fi
 INPUT_CHECKSUMS_FILE="${IDAT_INPUT_DIR}/idat_checksums.sha256"
 if [[ -f $INPUT_CHECKSUMS_FILE ]]; then
     log PROCESS "Verifying IDAT checksums against $INPUT_CHECKSUMS_FILE"
-    if ! (cd -- "$IDAT_INPUT_DIR" && sha256sum --check --quiet idat_checksums.sha256); then
-        fail "IDAT checksum verification failed; see $INPUT_CHECKSUMS_FILE"
+    if (cd -- "$IDAT_INPUT_DIR" && sha256sum --check --quiet idat_checksums.sha256); then
+        dry_report ok 'IDAT checksums verified against idat_checksums.sha256'
+        log INFO "IDAT checksums verified against idat_checksums.sha256"
+    else
+        dry_fail "IDAT checksum verification failed; see $INPUT_CHECKSUMS_FILE"
     fi
-    log INFO "IDAT checksums verified against idat_checksums.sha256"
 fi
 log INFO "Found $grn_count paired IDAT samples ($((grn_count + red_count)) files)"
 
 # A dry run stops here: arguments, directories, resources, plugins, the lock,
-# pairing, and any existing outputs have been validated without converting.
+# pairing, and any existing outputs have been validated without converting,
+# and every finding is already on record. The summary tally is the exit
+# decision: any failed check (or a failed summary write) fails the dry run,
+# while warning-only findings pass, matching the earlier NOTE semantics.
 if [[ $DRY_RUN == true ]]; then
-    log SUCCESS "Dry run complete: $grn_count paired IDAT sample(s) and all resources validated for $PROJECT_CODE"
-    exit 0
+    if report_summary "$PROJECT_CODE preflight"; then
+        log SUCCESS "Dry run complete: $grn_count paired IDAT sample(s) and all resources validated for $PROJECT_CODE"
+        exit 0
+    fi
+    exit 1
 fi
 
 # ==============================================================================

@@ -6,10 +6,10 @@ Shaikh under [mubeenomics](https://github.com/mubeenomics). logshuru is bundled 
 as a version-pinned first-party library, with its own MIT license.
 
 - Project: <https://github.com/mubeenomics/logshuru>
-- Version: **v2.1.0**
-- Tagged commit: `8c09f2a3192d56d276f764406e7780cd88d768e5`
-- Script artifact: <https://github.com/mubeenomics/logshuru/releases/download/v2.1.0/logshuru.sh>
-- License source: <https://github.com/mubeenomics/logshuru/blob/v2.1.0/LICENSE>
+- Version: **v2.3.0**
+- Tagged commit: `1005228b5321512ac432fc8954b8ff81c31e5934`
+- Script artifact: <https://github.com/mubeenomics/logshuru/releases/download/v2.3.0/logshuru.sh>
+- License source: <https://github.com/mubeenomics/logshuru/blob/v2.3.0/LICENSE>
 - License: MIT, reproduced in `LICENSE`.
 
 `logshuru.sh` is an unmodified logshuru release artifact. Checksums for the script

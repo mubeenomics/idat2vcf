@@ -68,7 +68,7 @@ guaranteed to be bit-identical (see [docs/resources.md](docs/resources.md)).
 - Bash syntax checks and ShellCheck for the pipeline, the sample-data fetch
   script, the test fixture, the smoke-test script, and the bundled first-party
   logger (sourced-library analysis enabled).
-- **52** standard-library unit tests: conversion-stage failures, failed-run
+- **53** standard-library unit tests: conversion-stage failures, failed-run
   intermediate preservation, cleanup, project locks, output protection,
   output-permission umask handling (including the world-readable warning),
   quiet/verbose console modes, logger routing
@@ -77,7 +77,8 @@ guaranteed to be bit-identical (see [docs/resources.md](docs/resources.md)).
   (including a nested-directory layout, which the upstream plugin does not
   support), symlinked and broken-symlink inputs, GTC/sample/index-output
   guards, record-count deviation warnings/strict mode/invalid override
-  handling, partial-set detection with `--recover`, `--force`, `--dry-run`,
+  handling, partial-set detection with `--recover`, `--force`, `--dry-run`
+  (including the one-pass check report and its summary tally),
   `--version`, `--threads`/`SORT_TMPDIR`, the QC report, input and resource
   checksum verification, plugin-listing fallback, run log readability, and
   argument/help validation.
@@ -88,7 +89,10 @@ guaranteed to be bit-identical (see [docs/resources.md](docs/resources.md)).
 - The bundled logshuru release script and license match the recorded checksums.
   The 2026-11-09 validated image was built with logshuru v2.0.0; the 1.1.0
   revalidation above bundles logshuru v2.2.0, verified locally, in CI, and at
-  image build time.
+  image build time. The current source tree bundles logshuru v2.3.0, which
+  adds the check-reporting layer used by `--dry-run`; its script and license
+  checksums are verified locally and in CI, and the image-level revalidation
+  above still describes the released 1.1.0 image.
 - [CI](.github/workflows/ci.yml) runs all of these on every push and pull
   request, with a read-only `permissions` block and a SHA-pinned checkout.
 

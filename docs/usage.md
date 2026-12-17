@@ -135,10 +135,16 @@ existing set aside and replace it.
 ## Additional run options
 
 - `--dry-run`: validate arguments, mounts, resources, plugins, the project
-  lock, input pairing, and any existing outputs, then exit successfully
-  without converting. Existing outputs are reported as a console `NOTE`
-  (with the `--force`/`--recover` action a real run would need) instead of
-  failing the dry run.
+  lock, input pairing, and any existing outputs, then exit without
+  converting. Unlike a real run, which stops at the first blocking problem,
+  the dry run records every finding in one pass: the log renders a grouped
+  check table (`== section ==` headers with one `[ OK ]`, `[WARN]`,
+  `[SKIP]`, or `[FAIL]` line per check) ending with a summary tally such as
+  `PROJECT preflight: 14 ok, 0 warnings, 0 failed`. The exit status follows
+  the tally: any failed check fails the dry run, while warning-only findings
+  pass. Existing outputs are reported as a console `NOTE` (with the
+  `--force`/`--recover` action a real run would need) and a `[WARN]` record
+  instead of failing the dry run.
 - `--force`: move an existing **complete** output set into a retained
   `.PROJECT_CODE.idat2vcf.replaced.*` directory and convert again. The
   replaced files are never deleted.

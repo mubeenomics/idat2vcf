@@ -688,6 +688,11 @@ class PipelineTests(unittest.TestCase):
         self.assertTrue(result.stdout.startswith("SUCCESS: PROJECT completed."))
         text = next(self.logs.glob("*.log")).read_text()
         self.assertIn("Dry run complete: 1 paired IDAT sample(s)", text)
+        self.assertIn("== Requirements ==", text)
+        self.assertIn("[ OK ] every _Grn.idat has a matching _Red.idat: 1 pair(s)", text)
+        self.assertRegex(
+            text, r"PROJECT preflight: \d+ ok, \d+ warnings, 0 failed; fixes applied: 0, skipped: 0"
+        )
         self.assertEqual(list(self.data.glob("PROJECT.*")), [])
         self.assert_unlocked()
 
@@ -702,6 +707,41 @@ class PipelineTests(unittest.TestCase):
             ),
             result.stderr,
         )
+        self.assertIn(
+            "[WARN] a complete output set for PROJECT already exists", self.latest_log_text()
+        )
+
+    def test_dry_run_reports_every_finding_in_one_pass(self):
+        # Two independent blocking findings: a missing resource file and an
+        # unpaired IDAT. A real run fails fast at the first one (the resource
+        # file, checked earlier); a dry run records all of them plus the
+        # per-file pairing failure, and the summary tally fails the run.
+        (self.root / "resources" / "GCA_000001405.15_GRCh38_no_alt_analysis_set.fna.fai").unlink()
+        (self.inputs / "sample_Red.idat").unlink()
+
+        result = self.run_pipeline("--dry-run", "PROJECT")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertTrue(result.stderr.startswith("FAILED: PROJECT (exit 1). Log: "))
+        text = self.latest_log_text()
+        self.assertIn(
+            "[FAIL] Required file missing, empty, or unreadable: "
+            f"{self.root / 'resources' / 'GCA_000001405.15_GRCh38_no_alt_analysis_set.fna.fai'}",
+            text,
+        )
+        self.assertIn("[FAIL] Unpaired IDAT files: 1 _Grn vs 0 _Red", text)
+        self.assertIn(f"[FAIL] Missing matching Red IDAT for: {self.inputs / 'sample_Grn.idat'}", text)
+        self.assertRegex(
+            text, r"PROJECT preflight: \d+ ok, \d+ warnings, 3 failed; fixes applied: 0, skipped: 0"
+        )
+        self.assert_unlocked()
+
+        # The same project still fails fast on a real run: only the first
+        # finding is logged before the exit.
+        real = self.run_pipeline("PROJECT")
+        self.assertEqual(real.returncode, 1, real.stdout + real.stderr)
+        real_text = self.latest_log_text()
+        self.assertIn("Required file missing, empty, or unreadable", real_text)
+        self.assertNotIn("Unpaired IDAT files", real_text)
 
     def test_threads_and_sort_tmpdir_options(self):
         scratch = self.root / "scratch"
