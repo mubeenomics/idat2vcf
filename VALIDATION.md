@@ -1,12 +1,52 @@
 # Validation status
 
 Validated locally on 2026-11-09 with public sample data that anyone can
-download and rerun; revalidated on 2026-12-01 for pipeline 1.1.0 as described
-below.
+download and rerun; revalidated on 2026-12-01 for pipeline 1.1.0 and on
+2026-12-23 for pipeline 1.2.0 as described below.
 
 [Contributing](CONTRIBUTING.md) · [Quick start](README.md)
 
-## Revalidated image (2026-12-01, pipeline 1.1.0)
+## Revalidated image (2026-12-23, pipeline 1.2.0)
+
+- `idat2vcf:1.2.0` `sha256:005462bdd4cba279c84cf4fbe20d6ab1b241ce5cf9223bf260547336e16904b1`
+  (5,649,812,810 bytes, image labels `1.2.0`), built with BuildKit from
+  release commit `82c39a86a453d355b01a9b34b413ae515663162a` and the same
+  digest-pinned base `condaforge/miniforge3:26.9.4-0`, with bcftools **1.20**
+  (package build `h8b25389_1`) and htslib **1.24** (`ha79157c_0`) — the same
+  package build strings as the 1.0.3 and 1.1.0 validations — plus the pinned
+  gtc2vcf **1.20-20240927** plugins and the bundled logshuru **v2.3.0**,
+  whose version and checksums are confirmed inside the image.
+- BuildKit reused the local cache of the validated 1.1.0 build: the base
+  image, conda environment, and checksum-verified 3.66 GB resource layers are
+  the exact validated layers (the image history shows their 2026-12-01
+  creation timestamps); only the vendored logger, pipeline script,
+  third-party notices, and version labels were rebuilt for 1.2.0.
+- Container `--help`, `--version` (reports `idat2vcf 1.2.0`), plugin listing,
+  and both plugin help screens verified in the image, and the real-bcftools
+  smoke test (`tests/smoke_bcftools.sh`, including the `query -l` and norm
+  `--threads` checks) passes **inside the image** with the pinned bcftools
+  1.20.
+- The public-sample conversion (below) reproduced the validated result
+  exactly: 653,817 indexed records, the one expected sample
+  (`208358440099_R01C01`), a 36-column `.extra.tsv`, `PROJECT.qc.json`
+  reporting `record_count_matches: true`, a 217-record index-backed query of
+  `chr1:1000000-2000000`, and outputs written with mode `0640`.
+- The 1.2.0 dry-run check table was exercised on the completed project: one
+  pass reported **13 ok, 1 warnings, 0 failed** — the warning being the
+  existing complete output set — with the summary tally deciding the
+  warning-only exit 0; any failed check would exit 1.
+- Behavioral checks on real data: a plain rerun refuses to replace the
+  existing set (exit 1) leaving the outputs byte-unchanged; `--force` moves
+  all four outputs into a retained `.PROJECT.idat2vcf.replaced.*` directory
+  and reconverts to the same result.
+- **Repeatability:** the initial conversion and the `--force` re-conversion
+  produced **byte-identical** VCF and CSI outputs (SHA-256
+  `a017a9cfdc868642e598f03e4dc2052453aad28edc44d653ce817616473e0617` and
+  `b5aef32e4363ec4aa3a4903c7ca04708a477a9f769aa4320196c2eb33dff3296` in both
+  sets); the `.extra.tsv` copies differ only in the tool-recorded
+  `autocall_date` column.
+
+## Previously validated image (2026-12-01, pipeline 1.1.0)
 
 - `idat2vcf:1.1.0` `sha256:a5f4e2050a58cd10f39d149bfc4be37e97aaa3117ed6e264908889582161e5f9`
   (5,649,797,677 bytes, image labels `1.1.0`), built with BuildKit from the
@@ -35,6 +75,8 @@ below.
 - The real-bcftools smoke test (`tests/smoke_bcftools.sh`, including the
   `query -l` and norm `--threads` checks) passes **inside the image** with
   the pinned bcftools 1.20.
+
+Superseded by the 1.2.0 record above.
 
 ## Previously validated image (2026-11-09)
 
@@ -88,11 +130,11 @@ guaranteed to be bit-identical (see [docs/resources.md](docs/resources.md)).
   locally it also passed inside the validated image.
 - The bundled logshuru release script and license match the recorded checksums.
   The 2026-11-09 validated image was built with logshuru v2.0.0; the 1.1.0
-  revalidation above bundles logshuru v2.2.0, verified locally, in CI, and at
-  image build time. The current source tree bundles logshuru v2.3.0, which
-  adds the check-reporting layer used by `--dry-run`; its script and license
-  checksums are verified locally and in CI, and the image-level revalidation
-  above still describes the released 1.1.0 image.
+  revalidation above bundles logshuru v2.2.0; the current source tree and the
+  1.2.0 image bundle logshuru v2.3.0, which adds the check-reporting layer
+  used by `--dry-run`. Its script and license checksums are verified locally,
+  in CI, and at image build time, and its version is confirmed inside the
+  1.2.0 image.
 - [CI](.github/workflows/ci.yml) runs all of these on every push and pull
   request, with a read-only `permissions` block and a SHA-pinned checkout.
 
@@ -103,7 +145,8 @@ guaranteed to be bit-identical (see [docs/resources.md](docs/resources.md)).
   2026-12-01 build used BuildKit (the `RUN --mount` step requires it; a
   missing buildx CLI plugin was installed locally).
 - Container help/entrypoint, plugin listing, plugin help, and `--version`
-  outputs verified for the 1.1.0 image.
+  outputs verified for the 1.1.0 image and again for the 1.2.0 image (whose
+  `--version` reports `idat2vcf 1.2.0`).
 
 ## Public sample integration (GSE272121)
 
@@ -114,7 +157,9 @@ was converted with the documented hardened command (`--network none --cap-drop
 ALL --security-opt no-new-privileges`) on rootless Docker. The findings below
 are from the 2026-11-09 run of image 1.0.3; the 2026-12-01 rerun of image
 1.1.0 (see the revalidation record above) reproduced the same record count,
-sample ID, and output permissions through the new staged publication path.
+sample ID, and output permissions through the new staged publication path;
+the 2026-12-23 rerun of image 1.2.0 reproduced them again through the
+check-table dry run and the `--force` replacement path.
 
 - The fetch script verified both pinned download checksums, and the run's
   input checksums remained unchanged throughout.
@@ -157,6 +202,7 @@ sample ID, and output permissions through the new staged publication path.
 - Only the documented GRCh38 bundle is validated; GRCh37 support is not
   implemented.
 - Rootful Docker and NAS-backed mounts were not integration-tested; rootless
-  Docker was retested on 2026-12-01 with image 1.1.0. The
+  Docker was retested on 2026-12-01 with image 1.1.0 and on 2026-12-23 with
+  image 1.2.0. The
   documented `HOST_LOG_DIR` setting is the reliable path display for any mount
   layout.
