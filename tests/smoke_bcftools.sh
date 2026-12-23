@@ -39,6 +39,14 @@ rows = "".join(
     for index, (contig, pos, ref, record_alt) in enumerate(records, 1)
 )
 (work / "input.vcf").write_text(header + rows)
+
+# A one-sample VCF for the reheader (sample renaming) stage below.
+sample_header = "##fileformat=VCFv4.2\n"
+sample_header += "##contig=<ID=chr1,length=200>\n"
+sample_header += '##FORMAT=<ID=GT,Number=1,Type=String,Description="Genotype">\n'
+sample_header += "#CHROM\tPOS\tID\tREF\tALT\tQUAL\tFILTER\tINFO\tFORMAT\tS1\n"
+sample_row = f"chr1\t100\trs1\t{seq[99]}\t{alt}\t50\tPASS\t.\tGT\t0/1\n"
+(work / "input.samples.vcf").write_text(sample_header + sample_row)
 PY
 
 bcftools view -Ob "$work/input.vcf" |
@@ -77,4 +85,28 @@ threaded_count=$(bcftools index -n "$work/out.threads.vcf.gz")
     exit 1
 }
 
-printf 'bcftools smoke test passed (2 records retained, 1 mismatch skipped, sample listing and --threads verified)\n'
+# The optional --sample-map stage renames header samples with 'reheader' and
+# regenerates the index (reheader rewrites the header only). Verify the real
+# CLI accepts those flags, the rename is exact, and the regenerated index
+# still serves region queries.
+bcftools view -Oz -o "$work/in_samples.vcf.gz" "$work/input.samples.vcf"
+printf 'S1\tS1-renamed\n' >"$work/rename.tsv"
+bcftools reheader -s "$work/rename.tsv" -o "$work/renamed.vcf.gz" "$work/in_samples.vcf.gz"
+renamed_listing=$(bcftools query -l "$work/renamed.vcf.gz")
+[[ $renamed_listing == "S1-renamed" ]] || {
+    printf 'Expected the renamed sample listing, got: %s\n' "$renamed_listing" >&2
+    exit 1
+}
+bcftools index -c -f "$work/renamed.vcf.gz"
+renamed_count=$(bcftools index -n "$work/renamed.vcf.gz")
+(( renamed_count == 1 )) || {
+    printf 'Expected 1 indexed record after renaming, got %s\n' "$renamed_count" >&2
+    exit 1
+}
+region_records=$(bcftools view -H -r chr1:100-100 "$work/renamed.vcf.gz" | wc -l)
+(( region_records == 1 )) || {
+    printf 'Expected 1 region-query record after renaming, got %s\n' "$region_records" >&2
+    exit 1
+}
+
+printf 'bcftools smoke test passed (2 records retained, 1 mismatch skipped, sample listing and --threads verified, sample renaming verified)\n'

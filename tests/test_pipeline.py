@@ -557,7 +557,7 @@ class PipelineTests(unittest.TestCase):
     def test_version_flag_prints_version_without_side_effects(self):
         result = self.run_pipeline("--version")
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "idat2vcf 1.2.0\n")
+        self.assertEqual(result.stdout, "idat2vcf 1.3.0\n")
         self.assertEqual(result.stderr, "")
         self.assertEqual(list(self.data.glob("PROJECT.*")), [])
         self.assertFalse(self.logs.exists())
@@ -775,6 +775,150 @@ class PipelineTests(unittest.TestCase):
         self.assertEqual(qc["expected_records"], 1)
         self.assertIs(qc["record_count_matches"], True)
         self.assertRegex(qc["completed"], r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}Z$")
+        # The map fields appear only when a sample map is applied.
+        self.assertNotIn("sample_map", qc)
+        self.assertNotIn("samples_renamed", qc)
+
+    def test_sample_map_renames_samples_before_publication(self):
+        map_path = self.data / "sample_map.tsv"
+        map_path.write_text("sample\tPT-001\n")
+        result = self.run_pipeline("--sample-map", str(map_path), "PROJECT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        # The fake reheader records the applied mapping in the published VCF.
+        self.assertEqual((self.data / "PROJECT.vcf.gz").read_text(), "sample\tPT-001\n")
+        self.assertTrue((self.data / "PROJECT.vcf.gz.csi").is_file())
+        # The extra.tsv header locates sample_name; the gtc column keeps the
+        # original filename-derived identifier and only sample_name changes.
+        extra_lines = (self.data / "PROJECT.extra.tsv").read_text().splitlines()
+        self.assertEqual(extra_lines[0].split("\t")[4], "sample_name")
+        self.assertEqual(extra_lines[1].split("\t")[0], "sample.gtc")
+        self.assertEqual(extra_lines[1].split("\t")[4], "PT-001")
+        qc = json.loads((self.data / "PROJECT.qc.json").read_text())
+        self.assertEqual(qc["sample_map"], "sample_map.tsv")
+        self.assertEqual(qc["samples_renamed"], 1)
+        text = next(self.logs.glob("*.log")).read_text()
+        self.assertIn("Renaming samples with the sample map", text)
+        self.assertIn("Renamed 1 sample(s) with the sample map", text)
+        self.assert_unlocked()
+
+        # A rerun still refuses to replace the renamed set.
+        previous = (self.data / "PROJECT.vcf.gz").read_bytes()
+        repeated = self.run_pipeline("--sample-map", str(map_path), "PROJECT")
+        self.assertNotEqual(repeated.returncode, 0)
+        self.assertEqual((self.data / "PROJECT.vcf.gz").read_bytes(), previous)
+        self.assert_unlocked()
+
+    def test_sample_map_missing_file_fails_before_any_files(self):
+        result = self.run_pipeline("--sample-map", str(self.data / "no-map.tsv"), "PROJECT")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertTrue(
+            result.stderr.startswith(
+                "FAILED: PROJECT. --sample-map file missing, empty, or unreadable:"
+            ),
+            result.stderr,
+        )
+        self.assertFalse(self.logs.exists())
+        self.assertEqual(list(self.data.glob("PROJECT.*")), [])
+
+        result = self.run_pipeline("--sample-map")
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("--sample-map requires a file path", result.stderr)
+
+    def test_sample_map_failures_are_rejected_before_conversion(self):
+        cases = {
+            "one column": ("sample\n", "expected two tab-separated nonempty columns"),
+            "three columns": ("sample\tPT-001\textra\n",
+                              "expected two tab-separated nonempty columns"),
+            "invalid target": ("sample\tbad name!\n",
+                               "target name must start with a letter or digit"),
+            "duplicate source": ("sample\tPT-001\nsample\tPT-002\n",
+                                 "duplicate sample ID 'sample'"),
+            "duplicate target": ("sample\tPT-001\nother\tPT-001\n",
+                                 "target name 'PT-001' is already mapped from"),
+            "unmapped input sample": ("other\tX-1\n",
+                                      "No mapping for 1 input sample(s): 'sample'"),
+        }
+        for name, (content, message) in cases.items():
+            with self.subTest(case=name):
+                map_path = self.root / "map.tsv"
+                map_path.write_text(content)
+                result = self.run_pipeline("--sample-map", str(map_path), "PROJECT")
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertEqual(list(self.data.glob("PROJECT.*")), [])
+                self.assertEqual(list(self.data.glob(".PROJECT.idat2vcf.*")), [])
+                self.assert_unlocked()
+                text = self.latest_log_text()
+                self.assertIn(message, text)
+                # Rejected during preflight: no conversion stage ever ran.
+                self.assertNotIn("Renaming samples with the sample map", text)
+
+    def test_sample_map_extra_entries_warn_but_convert(self):
+        map_path = self.data / "cohort_map.tsv"
+        map_path.write_text("sample\tPT-001\nother_sample\tX-1\n")
+        result = self.run_pipeline("--sample-map", str(map_path), "PROJECT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        self.assertTrue(
+            result.stderr.startswith("NOTE: 1 unused sample map entries are ignored"),
+            result.stderr,
+        )
+        text = self.latest_log_text()
+        self.assertIn(
+            "1 unused sample map entries are ignored (no matching input sample): 'other_sample'",
+            text,
+        )
+        self.assertEqual((self.data / "PROJECT.vcf.gz").read_text(), "sample\tPT-001\n")
+        qc = json.loads((self.data / "PROJECT.qc.json").read_text())
+        self.assertEqual(qc["samples_renamed"], 1)
+        self.assert_unlocked()
+
+    def test_sample_map_dry_run_reports_findings_in_one_pass(self):
+        # A valid map: coverage is reported as a passing check and the dry
+        # run passes without converting.
+        map_path = self.data / "sample_map.tsv"
+        map_path.write_text("sample\tPT-001\n")
+        result = self.run_pipeline("--dry-run", "--sample-map", str(map_path), "PROJECT")
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        text = next(self.logs.glob("*.log")).read_text()
+        self.assertIn("== Sample map ==", text)
+        self.assertIn(
+            "[ OK ] every input sample has a mapping in the sample map: 1 sample(s)", text
+        )
+        self.assertEqual(list(self.data.glob("PROJECT.*")), [])
+        self.assert_unlocked()
+
+        # An invalid map: duplicate-ID, duplicate-target, and coverage
+        # findings are all recorded in one pass and the tally fails the run.
+        # 'ghost' maps first and duplicates itself; 'other' reuses ghost's
+        # target; the only input sample 'sample' is never mapped.
+        bad_map = self.data / "bad_map.tsv"
+        bad_map.write_text("ghost\tPT-001\nghost\tPT-002\nother\tPT-001\n")
+        result = self.run_pipeline("--dry-run", "--sample-map", str(bad_map), "PROJECT")
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        text = self.latest_log_text()
+        self.assertIn("[FAIL] Sample map maps a sample ID more than once", text)
+        self.assertIn("[FAIL] Sample map reuses a target name", text)
+        self.assertIn("[FAIL] No mapping for 1 input sample(s): 'sample'", text)
+        self.assertIn(
+            "[WARN] 1 unused sample map entries are ignored (no matching input sample): 'ghost'",
+            text,
+        )
+        self.assertRegex(text, r"PROJECT preflight: \d+ ok, \d+ warnings, 3 failed")
+
+    def test_sample_map_reheader_failure_fails_and_preserves(self):
+        map_path = self.data / "sample_map.tsv"
+        map_path.write_text("sample\tPT-001\n")
+        self.env["MOCK_FAIL"] = "reheader"
+        result = self.run_pipeline("--sample-map", str(map_path), "PROJECT")
+        self.assertEqual(result.returncode, 42, result.stdout + result.stderr)
+        self.assertEqual(result.stdout, "")
+        self.assertIn("FAILED: PROJECT (exit 42)", result.stderr)
+        logs = "".join(p.read_text() for p in self.logs.glob("*.log"))
+        self.assertIn("Injected failure: reheader", logs)
+        self.assertIn("Intermediates retained:", logs)
+        self.assertFalse((self.data / "PROJECT.vcf.gz").exists())
+        self.assert_unlocked()
+
 
     def test_world_readable_umask_emits_warning(self):
         self.env["IDAT2VCF_UMASK"] = "000"

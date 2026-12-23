@@ -229,8 +229,10 @@ anything else fails the run before any files are created.
   indexed vs expected record counts, bcftools version, completion time)
 - `$PWD/logs/idat2vcf/PROJECT_CODE_<UTC timestamp>_<unique suffix>.log`
 
-Renaming IDATs with sample aliases changes the filename-derived VCF sample IDs,
-but does not remove embedded barcode/array-position metadata from the binary
+Renaming IDATs with sample aliases changes the filename-derived VCF sample
+IDs; prefer [`--sample-map`](#sample-renaming), which publishes project
+sample names without touching the inputs. Neither approach removes embedded
+barcode/array-position metadata from the binary
 inputs. Treat `.extra.tsv` as sensitive: its 36 columns include `sample_name`,
 `sample_plate`, `sample_well`, `scanner_name`, `scanner_username`, `scan_date`,
 `sentrix_barcode`, and `computed_gender`. See
@@ -251,6 +253,52 @@ removed with a logged warning. Replaced files moved aside by `--force` or
 `--recover` are kept in `.PROJECT_CODE.idat2vcf.replaced.*` directories and
 are never deleted automatically.
 
+## Sample renaming
+
+IDAT filenames carry Sentrix barcodes, and the conversion derives VCF sample
+IDs from them (`208358440099_R01C01_Grn.idat` → `208358440099_R01C01`). To
+publish project sample names instead, pass a two-column tab-separated map
+with `--sample-map`:
+
+```text
+208358440099_R01C01	PT-001
+208358440099_R01C02	PT-002
+```
+
+```bash
+docker run --rm --init --platform linux/amd64 \
+  --network none --cap-drop ALL --security-opt no-new-privileges \
+  -e HOST_LOG_DIR="$log_directory" \
+  -v "$log_directory:/container_logs" \
+  -v "$PWD:/data" \
+  idat2vcf:local --sample-map /data/sample_map.tsv "$project_code"
+```
+
+Place the map inside the project directory (mounted at `/data`) and pass its
+container path. Blank lines and `#` comment lines are skipped. The map is
+validated before any conversion work:
+
+- Every input sample must have a mapping; a missing entry fails the run and
+  appears as a failed check in `--dry-run`.
+- Entries matching no input sample are ignored with a console `NOTE` and a
+  logged warning, so one cohort map can serve projects that convert only a
+  subset of its IDATs.
+- Target names follow the project-code charset (letters, digits, dot,
+  underscore, hyphen): the VCF header format forbids whitespace in sample
+  names.
+- Duplicate sample IDs and duplicate target names fail the run.
+
+Renaming is applied with `bcftools reheader` after sorting and
+normalization, the CSI index is regenerated, and every guard (sample count,
+record count, header readability) then validates the exact renamed artifact
+before the staged publication — a rename that lost or duplicated a sample
+cannot publish. `.extra.tsv` keeps its layout: its `sample_name` column is
+renamed with the same map, while the `gtc` column keeps the original
+filename-derived identifier as provenance. `PROJECT.qc.json` records the
+applied map's basename and the renamed count (`"sample_map"`,
+`"samples_renamed"`). Runs without `--sample-map` are unchanged: sample
+names stay filename-derived and `qc.json` carries no map fields.
+
 ## Conversion behavior
 
 The conversion follows the upstream pipeline:
@@ -261,7 +309,8 @@ The conversion follows the upstream pipeline:
 
 `bcftools norm -c x` **excludes reference-mismatching records**. Review
 conversion and normalization diagnostics in the log. Duplicates are not
-automatically removed. Sample names follow the upstream default (GTC filenames).
+automatically removed. Sample names follow the upstream default (GTC
+filenames) unless `--sample-map` renames them before publication.
 No additional sample/variant QC filtering is applied. Genotype correctness and
 sample identity should be checked with representative inputs before production
 use.

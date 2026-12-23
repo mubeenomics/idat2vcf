@@ -13,6 +13,7 @@
 # Inputs:  ${DATA_DIR:-/data}/idat_files (paired *_Grn.idat and *_Red.idat files).
 # Outputs: <PROJECT_CODE>.vcf.gz, .vcf.gz.csi, and .extra.tsv in DATA_DIR;
 #          timestamped logs in ${LOG_DIR:-/container_logs}.
+#          An optional --sample-map FILE renames VCF samples before publication.
 # Console: Final status only by default; --verbose also streams the full run log.
 # ==============================================================================
 
@@ -24,7 +25,7 @@ set -Eeuo pipefail
 # ==============================================================================
 
 # Pipeline version; keep the Dockerfile labels in sync.
-IDAT2VCF_VERSION='1.2.0'
+IDAT2VCF_VERSION='1.3.0'
 
 # Display usage without requiring resources, mounted inputs, or logging access.
 usage() {
@@ -34,6 +35,7 @@ usage() {
     printf '  --force         Move an existing complete output set aside and replace it.\n'
     printf '  --recover       Move a partial output set (interrupted publication) aside.\n'
     printf '  --threads N     Parallelize supported bcftools stages (default: single).\n'
+    printf '  --sample-map F  Rename VCF samples from a two-column TSV before publication.\n'
     printf '  --version       Print the pipeline version and exit.\n'
     printf 'By default, save the run log and print only the final success/failure status.\n'
     printf 'PROJECT_CODE must start with a letter or digit and contain only letters, digits, dot, underscore, or hyphen.\n'
@@ -45,6 +47,7 @@ DRY_RUN=false
 FORCE=false
 RECOVER=false
 PROJECT_CODE=''
+SAMPLE_MAP_ARG=''
 while (( $# > 0 )); do
     case "$1" in
         --verbose) VERBOSE=true ;;
@@ -58,6 +61,15 @@ while (( $# > 0 )); do
                 exit 1
             fi
             IDAT2VCF_THREADS=$2
+            shift
+            ;;
+        --sample-map)
+            if [[ -z ${2:-} ]]; then
+                printf 'ERROR: --sample-map requires a file path\n' >&2
+                usage >&2
+                exit 1
+            fi
+            SAMPLE_MAP_ARG=$2
             shift
             ;;
         --version|-V) printf 'idat2vcf %s\n' "$IDAT2VCF_VERSION"; exit 0 ;;
@@ -155,6 +167,16 @@ fi
 if [[ -n ${SORT_TMPDIR:-} ]] && [[ ! -d $SORT_TMPDIR || ! -w $SORT_TMPDIR ]]; then
     printf 'FAILED: %s. SORT_TMPDIR must be an existing writable directory: %s\n' \
         "$PROJECT_CODE" "${SORT_TMPDIR:-}" >&2
+    exit 1
+fi
+
+# Resolve the optional sample map before creating any files, so a mistyped
+# path fails before a log or lock exists. Its contents are validated in the
+# preflight below; here only existence and readability are checked, exactly
+# like validate_file's criteria for the staged outputs.
+if [[ -n $SAMPLE_MAP_ARG && ( ! -f $SAMPLE_MAP_ARG || ! -r $SAMPLE_MAP_ARG || ! -s $SAMPLE_MAP_ARG ) ]]; then
+    printf 'FAILED: %s. --sample-map file missing, empty, or unreadable: %s\n' \
+        "$PROJECT_CODE" "$SAMPLE_MAP_ARG" >&2
     exit 1
 fi
 
@@ -615,6 +637,105 @@ if (( broken_link_count > 0 )); then
     dry_report warn "$broken_note"
     printf 'NOTE: %s. See: %s\n' "$broken_note" "$LOG_DISPLAY_PATH" >&"$CONSOLE_ERR" || :
 fi
+
+# Optional sample renaming: --sample-map maps each filename-derived sample ID
+# to an output sample name applied before publication (see docs/usage.md).
+# Structure, duplicate names, and coverage of every input sample are validated
+# here so a dry run reports every finding in one pass; the conversion stage
+# re-checks the intersection against the actual VCF sample list. Entries that
+# match no input sample are ignored with a warning, so one cohort map can
+# serve projects that convert only a subset of its IDATs.
+declare -A SAMPLE_MAP
+declare -A SAMPLE_MAP_TARGETS
+sample_map_missing_list=''
+sample_map_missing_count=0
+sample_map_extra_list=''
+sample_map_extra_count=0
+map_entry_count=0
+if [[ -n $SAMPLE_MAP_ARG ]]; then
+    dry_report section 'Sample map'
+    map_bad_count=0
+    map_bad_first=''
+    map_dupe_source=''
+    map_dupe_target=''
+    map_line_no=0
+    while IFS= read -r map_line || [[ -n $map_line ]]; do
+        map_line_no=$((map_line_no + 1))
+        # Skip blank lines and # comments; mapping sheets often carry notes.
+        [[ -z $map_line || $map_line == \#* ]] && continue
+        IFS=$'\t' read -r map_old map_new map_rest <<<"$map_line"
+        if [[ -z $map_old || -z $map_new || -n ${map_rest:-} ]]; then
+            map_bad_count=$((map_bad_count + 1))
+            [[ -n $map_bad_first ]] || \
+                map_bad_first="line $map_line_no: expected two tab-separated nonempty columns"
+            continue
+        fi
+        # Target names become VCF header sample columns, so they follow the
+        # same safe-charset rule as the project code (no whitespace, which the
+        # VCF header format forbids).
+        if [[ ! $map_new =~ ^[a-zA-Z0-9][a-zA-Z0-9._-]*$ ]]; then
+            map_bad_count=$((map_bad_count + 1))
+            [[ -n $map_bad_first ]] || \
+                map_bad_first="line $map_line_no: target name must start with a letter or digit and contain only letters, digits, dot, underscore, or hyphen"
+            continue
+        fi
+        if [[ -n ${SAMPLE_MAP[$map_old]+set} ]]; then
+            [[ -n $map_dupe_source ]] || \
+                map_dupe_source="line $map_line_no: duplicate sample ID '$map_old'"
+            continue
+        fi
+        if [[ -n ${SAMPLE_MAP_TARGETS[$map_new]+set} ]]; then
+            [[ -n $map_dupe_target ]] || \
+                map_dupe_target="line $map_line_no: target name '$map_new' is already mapped from '${SAMPLE_MAP_TARGETS[$map_new]}'"
+            continue
+        fi
+        SAMPLE_MAP[$map_old]=$map_new
+        SAMPLE_MAP_TARGETS[$map_new]=$map_old
+        map_entry_count=$((map_entry_count + 1))
+    done <"$SAMPLE_MAP_ARG"
+    if (( map_bad_count > 0 )); then
+        dry_fail "Sample map has $map_bad_count invalid line(s); first $map_bad_first"
+    fi
+    [[ -z $map_dupe_source ]] || dry_fail "Sample map maps a sample ID more than once; first $map_dupe_source"
+    [[ -z $map_dupe_target ]] || dry_fail "Sample map reuses a target name; first $map_dupe_target"
+    if [[ $idat_dir_readable == true ]]; then
+        # Filename-derived sample IDs, exactly as the upstream plugin derives
+        # them: the basename of each top-level *_Grn.idat without its channel
+        # suffix. Coverage is strict: every input sample must be mapped.
+        declare -A INPUT_SAMPLE_IDS
+        while IFS= read -r grn_name; do
+            map_sample_id=${grn_name##*/}
+            map_sample_id=${map_sample_id%_Grn.idat}
+            INPUT_SAMPLE_IDS[$map_sample_id]=1
+            if [[ -z ${SAMPLE_MAP[$map_sample_id]+set} ]]; then
+                sample_map_missing_count=$((sample_map_missing_count + 1))
+                sample_map_missing_list="$sample_map_missing_list'$map_sample_id' "
+            fi
+        done < <(find "$IDAT_INPUT_DIR" -maxdepth 1 -xtype f -name '*_Grn.idat')
+        if (( sample_map_missing_count > 0 )); then
+            dry_fail "No mapping for $sample_map_missing_count input sample(s): $sample_map_missing_list"
+        else
+            dry_report ok "every input sample has a mapping in the sample map: $grn_count sample(s)"
+        fi
+        if (( map_entry_count > 0 )); then
+            for map_key in "${!SAMPLE_MAP[@]}"; do
+                if [[ -z ${INPUT_SAMPLE_IDS[$map_key]+set} ]]; then
+                    sample_map_extra_count=$((sample_map_extra_count + 1))
+                    sample_map_extra_list="$sample_map_extra_list'$map_key' "
+                fi
+            done
+            if (( sample_map_extra_count > 0 )); then
+                map_extra_note="$sample_map_extra_count unused sample map entries are ignored (no matching input sample): $sample_map_extra_list"
+                log WARNING "$map_extra_note" || :
+                dry_report warn "$map_extra_note"
+                printf 'NOTE: %s. See: %s\n' "$map_extra_note" "$LOG_DISPLAY_PATH" >&"$CONSOLE_ERR" || :
+            fi
+        fi
+    else
+        dry_report skip 'sample map coverage not probed: IDAT directory is missing or unreadable'
+    fi
+fi
+
 # Optional integrity gate: a project-supplied checksum manifest is verified
 # before any conversion work, mirroring the resource bundle's manifest.
 INPUT_CHECKSUMS_FILE="${IDAT_INPUT_DIR}/idat_checksums.sha256"
@@ -708,16 +829,65 @@ run_conversion() {
         validate_file "$file"
     done
     bcftools view -h "$STAGED_VCF" >/dev/null
+    # The published artifact: renamed through --sample-map below, otherwise the
+    # sort/norm stage output unchanged.
+    PUBLICATION_VCF="$STAGED_VCF"
+    PUBLICATION_CSI="${STAGED_VCF}.csi"
+    samples_renamed=0
+    if [[ -n $SAMPLE_MAP_ARG ]]; then
+        log PROCESS "Renaming samples with the sample map: $SAMPLE_MAP_ARG"
+        # Intersect the validated map with the actual VCF sample list. The
+        # preflight checked coverage against filename-derived IDs; this
+        # re-check catches any naming surprise from the conversion itself.
+        staged_map="${WORK_DIR}/sample_map.tsv"
+        : >"$staged_map"
+        while IFS= read -r vcf_sample; do
+            [[ -n $vcf_sample ]] || continue
+            map_target=${SAMPLE_MAP[$vcf_sample]:-}
+            [[ -n $map_target ]] || \
+                fail "VCF sample '$vcf_sample' has no mapping in $SAMPLE_MAP_ARG"
+            printf '%s\t%s\n' "$vcf_sample" "$map_target" >>"$staged_map"
+            samples_renamed=$((samples_renamed + 1))
+        done < <(bcftools query -l "$STAGED_VCF")
+        (( samples_renamed > 0 )) || fail 'No samples to rename in the VCF'
+        # reheader rewrites only the header, so the index is regenerated and
+        # every guard below validates the exact artifact that will publish.
+        STAGED_VCF_RENAMED="${WORK_DIR}/${PROJECT_CODE}.renamed.vcf.gz"
+        bcftools reheader -s "$staged_map" -o "$STAGED_VCF_RENAMED" "$STAGED_VCF"
+        bcftools index -c -f "$STAGED_VCF_RENAMED"
+        validate_file "$STAGED_VCF_RENAMED"
+        validate_file "${STAGED_VCF_RENAMED}.csi"
+        # Exact-result guard: the renamed header must carry the requested
+        # sample names and nothing else.
+        diff <(bcftools query -l "$STAGED_VCF_RENAMED" | sort) \
+            <(cut -f2 "$staged_map" | sort) >/dev/null || \
+            fail "Renaming did not produce the requested sample names: $STAGED_VCF_RENAMED"
+        # Keep .extra.tsv consistent with the VCF: rename its sample_name
+        # column with the same map. The gtc column keeps the original
+        # filename-derived identifier as provenance.
+        awk -F '\t' -v OFS='\t' -v map_file="$staged_map" '
+            BEGIN { while ((getline map_line < map_file) > 0) { split(map_line, map_pair, "\t"); map[map_pair[1]] = map_pair[2] } }
+            NR == 1 { for (i = 1; i <= NF; i++) if ($i == "sample_name") col = i; print; next }
+            { if (!col || !($(col) in map)) unmapped++; else $(col) = map[$(col)]; print }
+            END { exit (unmapped) ? 1 : 0 }
+        ' "$STAGED_EXTRA" >"${STAGED_EXTRA}.renamed" || \
+            fail "Cannot rename sample_name in $STAGED_EXTRA: a data row has no mapping or the header lacks the column"
+        mv -- "${STAGED_EXTRA}.renamed" "$STAGED_EXTRA"
+        validate_file "$STAGED_EXTRA"
+        log INFO "Renamed $samples_renamed sample(s) with the sample map"
+        PUBLICATION_VCF="$STAGED_VCF_RENAMED"
+        PUBLICATION_CSI="${STAGED_VCF_RENAMED}.csi"
+    fi
     # Guard against a VCF that quietly lost samples: the header must carry one
     # sample per input IDAT pair, like the GTC count check above.
-    sample_count=$(bcftools query -l "$STAGED_VCF" | wc -l)
+    sample_count=$(bcftools query -l "$PUBLICATION_VCF" | wc -l)
     (( sample_count == grn_count )) || \
         fail "VCF contains $sample_count sample(s) but $grn_count IDAT pair(s) were provided"
     log INFO "VCF carries $sample_count sample(s), matching the input pairs"
     # Capture the indexed record count instead of printing a bare number, and
     # require canonical decimal form: leading zeros would be reinterpreted as
     # octal in the comparison below.
-    indexed_records=$(bcftools index -n "$STAGED_VCF")
+    indexed_records=$(bcftools index -n "$PUBLICATION_VCF")
     [[ $indexed_records =~ ^(0|[1-9][0-9]*)$ ]] || \
         fail "Unexpected record count output from 'bcftools index -n': '$indexed_records'"
     log DEBUG "Indexed records: $indexed_records"
@@ -739,10 +909,19 @@ run_conversion() {
         fi
     fi
     # Machine-readable QC summary next to the outputs, built only from values
-    # already validated above.
-    printf '{"project":"%s","status":"success","bcftools_version":"%s","samples_expected":%s,"samples_in_vcf":%s,"gtc_files":%s,"indexed_records":%s,"expected_records":%s,"record_count_matches":%s,"completed":"%s"}\n' \
+    # already validated above. When a sample map was applied, record its
+    # basename (JSON-escaped) and the number of renamed samples.
+    qc_map_fields=''
+    if [[ -n $SAMPLE_MAP_ARG ]]; then
+        qc_map_basename=${SAMPLE_MAP_ARG##*/}
+        qc_map_basename=${qc_map_basename//\\/\\\\}
+        qc_map_basename=${qc_map_basename//\"/\\\"}
+        qc_map_fields=",\"sample_map\":\"$qc_map_basename\",\"samples_renamed\":$samples_renamed"
+    fi
+    printf '{"project":"%s","status":"success","bcftools_version":"%s","samples_expected":%s,"samples_in_vcf":%s,"gtc_files":%s,"indexed_records":%s,"expected_records":%s,"record_count_matches":%s%s,"completed":"%s"}\n' \
         "$PROJECT_CODE" "$bcftools_version" "$grn_count" "$sample_count" "$gtc_count" \
         "$indexed_records" "$EXPECTED_RECORDS_COUNT" "$record_count_matches" \
+        "$qc_map_fields" \
         "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$STAGED_QC"
     validate_file "$STAGED_QC"
     # Publish only validated files, while holding the lock. The marker makes
@@ -752,8 +931,8 @@ run_conversion() {
     printf 'idat2vcf publication for %s started %s\n' \
         "$PROJECT_CODE" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >"$PUBLISH_MARKER"
     mv -- "$STAGED_EXTRA" "$EXTRA_INFO_FILE"
-    mv -- "${STAGED_VCF}.csi" "${FINAL_VCF_FILE}.csi"
-    mv -- "$STAGED_VCF" "$FINAL_VCF_FILE"
+    mv -- "$PUBLICATION_CSI" "${FINAL_VCF_FILE}.csi"
+    mv -- "$PUBLICATION_VCF" "$FINAL_VCF_FILE"
     mv -- "$STAGED_QC" "$QC_FILE"
     if ! rm -f -- "$PUBLISH_MARKER"; then
         log ERROR "Failed to remove publication marker; remove it before the next run: $PUBLISH_MARKER" || :

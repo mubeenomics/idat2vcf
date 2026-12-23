@@ -17,8 +17,8 @@ python3 -m unittest discover -s tests -v
 ```
 
 With any recent bcftools on `PATH`, also run the real-tool flag smoke test
-(exercises the actual `sort | norm -c x | --write-index` stage on a tiny
-reference and VCF):
+(exercises the actual `sort | norm -c x | --write-index` stage and the
+`reheader` + index-regeneration renaming stage on a tiny reference and VCF):
 
 ```bash
 tests/smoke_bcftools.sh

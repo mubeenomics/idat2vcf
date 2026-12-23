@@ -60,7 +60,10 @@ case "$command" in
     +gtc2vcf)
         while [[ $# -gt 0 ]]; do
             if [[ $1 == --extra ]]; then
-                printf 'sample\n' > "$2"
+                # Two-line stand-in for the plugin's 36-column GTC metadata;
+                # the header locates the sample_name column the rename uses.
+                printf 'gtc\tnumber_snps\tploidy\tploidy_type\tsample_name\n' > "$2"
+                printf 'sample.gtc\t100\t2\t1\tsample\n' >> "$2"
                 break
             fi
             shift
@@ -81,8 +84,20 @@ case "$command" in
         ;;
     view) : ;;
     query)
-        # Sample listing used by the post-conversion sample-count guard.
-        if [[ -n ${MOCK_SAMPLE_COUNT:-} ]]; then
+        # Sample listing used by the post-conversion sample-count guard. After
+        # a fake reheader, the .samples sidecar mirrors the renamed header.
+        query_file=''
+        while [[ $# -gt 0 ]]; do
+            if [[ $1 == -* ]]; then
+                shift
+                continue
+            fi
+            query_file=$1
+            break
+        done
+        if [[ -n $query_file && -f "$query_file.samples" ]]; then
+            cat "$query_file.samples"
+        elif [[ -n ${MOCK_SAMPLE_COUNT:-} ]]; then
             for (( mock_i = 1; mock_i <= MOCK_SAMPLE_COUNT; mock_i++ )); do
                 printf 'sample%s\n' "$mock_i"
             done
@@ -91,11 +106,40 @@ case "$command" in
         fi
         ;;
     index)
-        if [[ -n ${MOCK_INDEX_OUTPUT:-} ]]; then
-            printf '%s\n' "$MOCK_INDEX_OUTPUT"
+        if [[ ${1:-} == -n ]]; then
+            if [[ -n ${MOCK_INDEX_OUTPUT:-} ]]; then
+                printf '%s\n' "$MOCK_INDEX_OUTPUT"
+            else
+                printf '1\n'
+            fi
         else
-            printf '1\n'
+            # Index creation after a fake reheader: write the CSI next to the
+            # given file, like 'bcftools index -c -f' would.
+            while [[ $# -gt 0 ]]; do
+                if [[ $1 == -* ]]; then
+                    shift
+                    continue
+                fi
+                printf 'fake index\n' > "$1.csi"
+                break
+            done
         fi
+        ;;
+    reheader)
+        map_file=''
+        renamed_out=''
+        while [[ $# -gt 0 ]]; do
+            case $1 in
+                -s) map_file=$2; shift 2 ;;
+                -o) renamed_out=$2; shift 2 ;;
+                *) shift ;;
+            esac
+        done
+        [[ -n $map_file && -n $renamed_out ]] || exit 2
+        # Record the applied mapping in the output so tests can assert it,
+        # plus a sidecar the fake query reads back as the renamed samples.
+        cat "$map_file" > "$renamed_out"
+        cut -f2 "$map_file" > "$renamed_out.samples"
         ;;
     *) exit 2 ;;
 esac

@@ -17,6 +17,11 @@ indexed GRCh38 VCF using the `idat2gtc` and `gtc2vcf` bcftools plugins.
 - `--dry-run` prints a check table of every finding in one pass — passing,
   warning, and failing checks with a summary tally — instead of stopping at
   the first problem.
+- `--sample-map` renames the filename-derived VCF sample IDs (Sentrix
+  barcodes) to project sample names from a validated two-column TSV before
+  publication: strict coverage, ignored extra entries, renamed `.extra.tsv`
+  sample names, map fields in the QC report, and the same staged-publication
+  safety.
 - Resources verified against checksums at image build time; bcftools 1.20 with
   pinned gtc2vcf 1.20-20240927 plugins. Overridden resource directories are
   checksum-verified at run time.
@@ -118,7 +123,9 @@ Each sample requires uncompressed `*_Grn.idat` and `*_Red.idat` files
 project code (letter/digit start; letters, digits, dot, underscore, hyphen) per
 output set; existing outputs are never replaced, or pass `--force` to move the
 old set aside and convert again. An optional `idat_checksums.sha256` manifest
-in `idat_files/` is verified before conversion.
+in `idat_files/` is verified before conversion. An optional
+`--sample-map /data/sample_map.tsv` renames the filename-derived sample IDs
+before publication; see [docs/usage.md](docs/usage.md#sample-renaming).
 
 ### Outputs
 
