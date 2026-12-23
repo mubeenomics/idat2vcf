@@ -2,11 +2,53 @@
 
 Validated locally on 2026-11-09 with public sample data that anyone can
 download and rerun; revalidated on 2026-12-01 for pipeline 1.1.0 and on
-2026-12-23 for pipeline 1.2.0 as described below.
+2026-12-23 for pipelines 1.2.0 and 1.3.0 as described below.
 
 [Contributing](CONTRIBUTING.md) · [Quick start](README.md)
 
-## Revalidated image (2026-12-23, pipeline 1.2.0)
+## Revalidated image (2026-12-23, pipeline 1.3.0)
+
+- `idat2vcf:1.3.0` `sha256:9b95fa332c98c0e9d0a438f543f99857bb508582539acb51c782992819f3251c`
+  (5,649,827,587 bytes, image labels `1.3.0`), built with BuildKit from
+  release commit `6d91f8697a1116d70e389d48d9cd5cb83a81fa3f` and the same
+  digest-pinned base `condaforge/miniforge3:26.9.4-0`, with bcftools **1.20**
+  (package build `h8b25389_1`) and htslib **1.24** (`ha79157c_0`) — the base,
+  conda, and checksum-verified resource layers are again the exact validated
+  layers, reused from the local BuildKit cache; only the pipeline script,
+  vendored logshuru v2.3.0, notices, and version labels were rebuilt.
+- Container `--help`, `--version` (reports `idat2vcf 1.3.0`), and plugin
+  listing verified in the image, and the extended real-bcftools smoke test
+  (`tests/smoke_bcftools.sh`, now covering the `reheader` +
+  index-regeneration renaming stage, including a region query through the
+  regenerated index) passes **inside the image** with the pinned bcftools
+  1.20.
+- The public sample converted three ways with the documented hardened
+  command on rootless Docker:
+  - **Unmapped:** byte-identical to the validated 1.2.0 outputs — VCF
+    SHA-256 `a017a9cfdc868642e598f03e4dc2052453aad28edc44d653ce817616473e0617`,
+    CSI `b5aef32e4363ec4aa3a4903c7ca04708a477a9f769aa4320196c2eb33dff3296` —
+    with the barcode sample name and no map fields in `PROJECT.qc.json`, so
+    default behavior is unchanged by the release.
+  - **Mapped** (`--sample-map` renaming `208358440099_R01C01` to
+    `NHA-VIAL1`): the published VCF carries exactly the renamed sample,
+    653,817 indexed records, a 217-record index-backed query of
+    `chr1:1000000-2000000` through the regenerated index, `0640` outputs,
+    `PROJECT.qc.json` recording `"sample_map":"sample_map.tsv"` and
+    `"samples_renamed":1`, and an `.extra.tsv` whose `sample_name` is
+    renamed while the `gtc` column keeps the barcode and every other column
+    matches the unmapped copy except the tool-recorded `autocall_date`.
+  - **Repeatable:** a `--force` remapped rerun reproduced the mapped VCF
+    and CSI byte-for-byte (SHA-256
+    `717cdd9afff94c5eecbee38a64bf1c50fe0fc6e5e003a976e2264a97a52857f8` and
+    `6c02a760b8ad878072d858ee696f643072bdf5d48147375917a9891fe51f8f5e`)
+    with the replaced set retained.
+- Dry-run gates with the map: a valid map reports
+  **15 ok, 0 warnings, 0 failed** including the coverage check; a map with a
+  duplicate sample ID, a duplicate target, and a missing coverage entry
+  records all three failures plus the unused-entry warning in one pass and
+  exits 1.
+
+## Previously validated image (2026-12-23, pipeline 1.2.0)
 
 - `idat2vcf:1.2.0` `sha256:005462bdd4cba279c84cf4fbe20d6ab1b241ce5cf9223bf260547336e16904b1`
   (5,649,812,810 bytes, image labels `1.2.0`), built with BuildKit from
@@ -45,6 +87,8 @@ download and rerun; revalidated on 2026-12-01 for pipeline 1.1.0 and on
   `b5aef32e4363ec4aa3a4903c7ca04708a477a9f769aa4320196c2eb33dff3296` in both
   sets); the `.extra.tsv` copies differ only in the tool-recorded
   `autocall_date` column.
+
+Superseded by the 1.3.0 record above.
 
 ## Previously validated image (2026-12-01, pipeline 1.1.0)
 
@@ -110,7 +154,7 @@ guaranteed to be bit-identical (see [docs/resources.md](docs/resources.md)).
 - Bash syntax checks and ShellCheck for the pipeline, the sample-data fetch
   script, the test fixture, the smoke-test script, and the bundled first-party
   logger (sourced-library analysis enabled).
-- **53** standard-library unit tests: conversion-stage failures, failed-run
+- **59** standard-library unit tests: conversion-stage failures, failed-run
   intermediate preservation, cleanup, project locks, output protection,
   output-permission umask handling (including the world-readable warning),
   quiet/verbose console modes, logger routing
@@ -121,20 +165,25 @@ guaranteed to be bit-identical (see [docs/resources.md](docs/resources.md)).
   guards, record-count deviation warnings/strict mode/invalid override
   handling, partial-set detection with `--recover`, `--force`, `--dry-run`
   (including the one-pass check report and its summary tally),
-  `--version`, `--threads`/`SORT_TMPDIR`, the QC report, input and resource
-  checksum verification, plugin-listing fallback, run log readability, and
-  argument/help validation.
+  `--sample-map` (argument failures, six preflight rejection cases,
+  happy-path renaming with QC/report assertions and rerun refusal, ignored
+  extra entries, one-pass dry-run findings, and reheader failure
+  preservation), `--version`, `--threads`/`SORT_TMPDIR`, the QC report,
+  input and resource checksum verification, plugin-listing fallback, run log
+  readability, and argument/help validation.
 - A real-bcftools smoke test (`tests/smoke_bcftools.sh`) exercises the actual
-  `sort | norm -c x | --write-index` stage on a tiny reference and VCF. In CI it
+  `sort | norm -c x | --write-index` stage and the `reheader` +
+  index-regeneration renaming stage on tiny reference and VCF fixtures. In CI it
   runs with the runner's distribution bcftools, not the pinned 1.20 build;
   locally it also passed inside the validated image.
 - The bundled logshuru release script and license match the recorded checksums.
   The 2026-11-09 validated image was built with logshuru v2.0.0; the 1.1.0
   revalidation above bundles logshuru v2.2.0; the current source tree and the
-  1.2.0 image bundle logshuru v2.3.0, which adds the check-reporting layer
-  used by `--dry-run`. Its script and license checksums are verified locally,
-  in CI, and at image build time, and its version is confirmed inside the
-  1.2.0 image.
+  1.2.0 and 1.3.0 images bundle logshuru v2.3.0, which adds the
+  check-reporting layer used by `--dry-run` and the `--sample-map`
+  preflight findings. Its script and license checksums are verified locally,
+  in CI, and at image build time, and its version is confirmed inside those
+  images.
 - [CI](.github/workflows/ci.yml) runs all of these on every push and pull
   request, with a read-only `permissions` block and a SHA-pinned checkout.
 
@@ -145,8 +194,8 @@ guaranteed to be bit-identical (see [docs/resources.md](docs/resources.md)).
   2026-12-01 build used BuildKit (the `RUN --mount` step requires it; a
   missing buildx CLI plugin was installed locally).
 - Container help/entrypoint, plugin listing, plugin help, and `--version`
-  outputs verified for the 1.1.0 image and again for the 1.2.0 image (whose
-  `--version` reports `idat2vcf 1.2.0`).
+  outputs verified for the 1.1.0, 1.2.0, and 1.3.0 images (the latest
+  reporting `idat2vcf 1.3.0`).
 
 ## Public sample integration (GSE272121)
 
@@ -158,8 +207,9 @@ ALL --security-opt no-new-privileges`) on rootless Docker. The findings below
 are from the 2026-11-09 run of image 1.0.3; the 2026-12-01 rerun of image
 1.1.0 (see the revalidation record above) reproduced the same record count,
 sample ID, and output permissions through the new staged publication path;
-the 2026-12-23 rerun of image 1.2.0 reproduced them again through the
-check-table dry run and the `--force` replacement path.
+the 2026-12-23 reruns of images 1.2.0 and 1.3.0 reproduced them again, with
+1.3.0 additionally validating the `--sample-map` renaming path (see the 1.3.0
+record above).
 
 - The fetch script verified both pinned download checksums, and the run's
   input checksums remained unchanged throughout.
@@ -203,6 +253,6 @@ check-table dry run and the `--force` replacement path.
   implemented.
 - Rootful Docker and NAS-backed mounts were not integration-tested; rootless
   Docker was retested on 2026-12-01 with image 1.1.0 and on 2026-12-23 with
-  image 1.2.0. The
+  images 1.2.0 and 1.3.0. The
   documented `HOST_LOG_DIR` setting is the reliable path display for any mount
   layout.
