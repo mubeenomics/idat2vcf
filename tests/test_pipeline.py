@@ -557,7 +557,7 @@ class PipelineTests(unittest.TestCase):
     def test_version_flag_prints_version_without_side_effects(self):
         result = self.run_pipeline("--version")
         self.assertEqual(result.returncode, 0)
-        self.assertEqual(result.stdout, "idat2vcf 1.1.0\n")
+        self.assertEqual(result.stdout, "idat2vcf 1.2.0\n")
         self.assertEqual(result.stderr, "")
         self.assertEqual(list(self.data.glob("PROJECT.*")), [])
         self.assertFalse(self.logs.exists())

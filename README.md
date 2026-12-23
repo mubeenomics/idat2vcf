@@ -139,6 +139,7 @@ All paths are relative to the project directory.
 - [Resources](docs/resources.md): reference/manifest/plugin provenance and bundle preparation.
 - [Troubleshooting](docs/troubleshooting.md): common failures and remedies.
 - [Contributing](CONTRIBUTING.md): development checks, tests, CI, and validation status.
+- [Release procedure](RELEASING.md): versioning, image rebuild, revalidation, and publishing.
 
 ## Support
 

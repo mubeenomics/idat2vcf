@@ -24,7 +24,7 @@ set -Eeuo pipefail
 # ==============================================================================
 
 # Pipeline version; keep the Dockerfile labels in sync.
-IDAT2VCF_VERSION='1.1.0'
+IDAT2VCF_VERSION='1.2.0'
 
 # Display usage without requiring resources, mounted inputs, or logging access.
 usage() {
