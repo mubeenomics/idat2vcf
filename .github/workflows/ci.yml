@@ -29,6 +29,16 @@ jobs:
         run: |
           shellcheck -x idat2vcf.docker.sh scripts/fetch_sample_data.sh tests/fixtures/bcftools tests/smoke_bcftools.sh lib/logshuru/logshuru.sh
 
+      - name: Reject typographic dashes
+        run: |
+          # Em dash (U+2014) and en dash (U+2013) stay out of prose and
+          # comments; see CONTRIBUTING.md (Local checks).
+          em=$'\u2014' en=$'\u2013'
+          if grep -rIn -e "$em" -e "$en" --exclude-dir=.git .; then
+              printf 'Em/en dashes found; rework with ASCII punctuation\n' >&2
+              exit 1
+          fi
+
       - name: Verify bundled logshuru release checksums
         run: |
           cd lib/logshuru

@@ -80,7 +80,7 @@ combined log still contains plain tool output and is **not** a JSON Lines file.
 `--dry-run` uses the bundled logshuru check-reporting layer: each check emits
 a compact `report` record (text tags `[ OK ]`/`[WARN]`/`[FAIL]`/`[SKIP]`, or
 `== section ==` headers), and the dry-run exit prints a `report_summary`
-tally that decides the status — any failed check (or a failed summary write)
+tally that decides the status: any failed check (or a failed summary write)
 exits nonzero, warning-only findings pass. Each status maps onto a severity
 (`ok`→`SUCCESS`, `warn`→`WARNING`, `fail`→`ERROR`, `info`/`skip`/`section`→
 `INFO`), so stream routing and `LOGSHURU_FORMAT=json` apply unchanged.

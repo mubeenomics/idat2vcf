@@ -14,8 +14,8 @@ indexed GRCh38 VCF using the `idat2gtc` and `gtc2vcf` bcftools plugins.
   logs, `-d` for detached runs with `docker logs` monitoring.
 - Persistent **per-project logs** in `logs/idat2vcf/` combining severity-based
   events with the complete raw bcftools diagnostics (bundled logshuru v2.3.0).
-- `--dry-run` prints a check table of every finding in one pass — passing,
-  warning, and failing checks with a summary tally — instead of stopping at
+- `--dry-run` prints a check table of every finding in one pass (passing,
+  warning, and failing checks with a summary tally) instead of stopping at
   the first problem.
 - `--sample-map` renames the filename-derived VCF sample IDs (Sentrix
   barcodes) to project sample names from a validated two-column TSV before

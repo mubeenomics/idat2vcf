@@ -291,7 +291,7 @@ validated before any conversion work:
 Renaming is applied with `bcftools reheader` after sorting and
 normalization, the CSI index is regenerated, and every guard (sample count,
 record count, header readability) then validates the exact renamed artifact
-before the staged publication — a rename that lost or duplicated a sample
+before the staged publication; a rename that lost or duplicated a sample
 cannot publish. `.extra.tsv` keeps its layout: its `sample_name` column is
 renamed with the same map, while the `gtc` column keeps the original
 filename-derived identifier as provenance. `PROJECT.qc.json` records the

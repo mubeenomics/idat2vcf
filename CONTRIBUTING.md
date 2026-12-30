@@ -14,6 +14,12 @@ done
 shellcheck -x idat2vcf.docker.sh scripts/fetch_sample_data.sh tests/fixtures/bcftools tests/smoke_bcftools.sh lib/logshuru/logshuru.sh
 cd lib/logshuru && sha256sum -c SHA256SUMS && cd -
 python3 -m unittest discover -s tests -v
+# Em dash (U+2014) and en dash (U+2013) stay out of prose and comments.
+em=$'\u2014' en=$'\u2013'
+if grep -rIn -e "$em" -e "$en" --exclude-dir=.git .; then
+    printf 'Em/en dashes found; rework with ASCII punctuation\n' >&2
+    exit 1
+fi
 ```
 
 With any recent bcftools on `PATH`, also run the real-tool flag smoke test
@@ -32,7 +38,8 @@ sample (`scripts/fetch_sample_data.sh`, see
 
 ## Continuous integration
 
-The Bash syntax, ShellCheck, checksum, unit-test, and real-bcftools smoke checks
+The Bash syntax, ShellCheck, checksum, unit-test, real-bcftools smoke, and
+typographic-dash checks
 run automatically through GitHub Actions (`.github/workflows/ci.yml`) on
 every push and pull request. The resource archive is not available in CI, so the
 Docker build and the public-sample conversion remain local integration checks.

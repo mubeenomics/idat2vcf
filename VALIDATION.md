@@ -12,7 +12,7 @@ download and rerun; revalidated on 2026-12-01 for pipeline 1.1.0 and on
   (5,649,827,587 bytes, image labels `1.3.0`), built with BuildKit from
   release commit `6d91f8697a1116d70e389d48d9cd5cb83a81fa3f` and the same
   digest-pinned base `condaforge/miniforge3:26.9.4-0`, with bcftools **1.20**
-  (package build `h8b25389_1`) and htslib **1.24** (`ha79157c_0`) — the base,
+  (package build `h8b25389_1`) and htslib **1.24** (`ha79157c_0`); the base,
   conda, and checksum-verified resource layers are again the exact validated
   layers, reused from the local BuildKit cache; only the pipeline script,
   vendored logshuru v2.3.0, notices, and version labels were rebuilt.
@@ -24,9 +24,9 @@ download and rerun; revalidated on 2026-12-01 for pipeline 1.1.0 and on
   1.20.
 - The public sample converted three ways with the documented hardened
   command on rootless Docker:
-  - **Unmapped:** byte-identical to the validated 1.2.0 outputs — VCF
+  - **Unmapped:** byte-identical to the validated 1.2.0 outputs (VCF
     SHA-256 `a017a9cfdc868642e598f03e4dc2052453aad28edc44d653ce817616473e0617`,
-    CSI `b5aef32e4363ec4aa3a4903c7ca04708a477a9f769aa4320196c2eb33dff3296` —
+    CSI `b5aef32e4363ec4aa3a4903c7ca04708a477a9f769aa4320196c2eb33dff3296`)
     with the barcode sample name and no map fields in `PROJECT.qc.json`, so
     default behavior is unchanged by the release.
   - **Mapped** (`--sample-map` renaming `208358440099_R01C01` to
@@ -54,8 +54,8 @@ download and rerun; revalidated on 2026-12-01 for pipeline 1.1.0 and on
   (5,649,812,810 bytes, image labels `1.2.0`), built with BuildKit from
   release commit `82c39a86a453d355b01a9b34b413ae515663162a` and the same
   digest-pinned base `condaforge/miniforge3:26.9.4-0`, with bcftools **1.20**
-  (package build `h8b25389_1`) and htslib **1.24** (`ha79157c_0`) — the same
-  package build strings as the 1.0.3 and 1.1.0 validations — plus the pinned
+  (package build `h8b25389_1`) and htslib **1.24** (`ha79157c_0`), the same
+  package build strings as the 1.0.3 and 1.1.0 validations, plus the pinned
   gtc2vcf **1.20-20240927** plugins and the bundled logshuru **v2.3.0**,
   whose version and checksums are confirmed inside the image.
 - BuildKit reused the local cache of the validated 1.1.0 build: the base
@@ -74,8 +74,8 @@ download and rerun; revalidated on 2026-12-01 for pipeline 1.1.0 and on
   reporting `record_count_matches: true`, a 217-record index-backed query of
   `chr1:1000000-2000000`, and outputs written with mode `0640`.
 - The 1.2.0 dry-run check table was exercised on the completed project: one
-  pass reported **13 ok, 1 warnings, 0 failed** — the warning being the
-  existing complete output set — with the summary tally deciding the
+  pass reported **13 ok, 1 warnings, 0 failed**, the warning being the
+  existing complete output set, with the summary tally deciding the
   warning-only exit 0; any failed check would exit 1.
 - Behavioral checks on real data: a plain rerun refuses to replace the
   existing set (exit 1) leaving the outputs byte-unchanged; `--force` moves
@@ -95,8 +95,8 @@ Superseded by the 1.3.0 record above.
 - `idat2vcf:1.1.0` `sha256:a5f4e2050a58cd10f39d149bfc4be37e97aaa3117ed6e264908889582161e5f9`
   (5,649,797,677 bytes, image labels `1.1.0`), built with BuildKit from the
   same digest-pinned base `condaforge/miniforge3:26.9.4-0`, with bcftools
-  **1.20** (package build `h8b25389_1`) and htslib **1.24** (`ha79157c_0`) —
-  the same package build strings as the 1.0.3 validation — plus the pinned
+  **1.20** (package build `h8b25389_1`) and htslib **1.24** (`ha79157c_0`),
+  the same package build strings as the 1.0.3 validation, plus the pinned
   gtc2vcf **1.20-20240927** plugins and the bundled logshuru v2.2.0.
 - All seven resources for this build were **freshly downloaded from their
   provider sources** (NCBI reference/index, Illumina BPM/CSV/EGT, Broad
